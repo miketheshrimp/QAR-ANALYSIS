@@ -78,6 +78,10 @@
   #readout .grid{display:grid; grid-template-columns:repeat(4,1fr); gap:1px 10px}
   #readout .k{color:var(--muted); font-size:11.5px}
   #readout .v{font-weight:600; font-variant-numeric:tabular-nums}
+  #switchBox{flex-basis:100%; border:1px solid var(--border);
+             border-radius:12px; padding:8px 10px; background:var(--card)}
+  .swHead{font-size:12px; color:var(--muted); margin:6px 0 4px}
+  .swRow{display:flex; flex-wrap:wrap; gap:6px}
   #hint{color:var(--muted); font-size:12.5px; text-align:center; margin:4px 0 10px}
   #err{color:#c0392b; padding:20px; text-align:center}
 </style>
@@ -109,7 +113,7 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v1.3";
+const SITE_VERSION = "v1.4";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -120,43 +124,108 @@ let INDEX = [];
 let cur = null;          // current flight data
 let crossT = null;       // crosshair time (s from window start)
 
-/* Panel definitions mirroring the PNG chart. Each series: key in data.series */
-const PANELS = [
-  {id:"height", label:"高度 (英尺)", h:130, series:[
-    {key:"height", name:"高度", color:"#1f6fb2", lw:1.8}],
-   yrange:() => [-8, 215]},
-  {id:"g", label:"垂直过载 (g)", h:130, series:[
-    {key:"g", name:"垂直过载", color:"#2e7d32", lw:1.1}],
-   hline:1.0,
-   yrange:d => { const v = vals(d,"g"); const pk = d.peak_g ? d.peak_g.v : 1.4;
-                 return [Math.min(0.4, Math.min(...v) - 0.1), Math.max(1.7, pk + 0.25)]; }},
-  {id:"pitch", label:"俯仰姿态 (度)", h:120, series:[
-    {key:"pitch", name:"俯仰", color:"#b25a1f", lw:1.4}],
-   hline:0,
-   yrange:d => [-1.5, Math.max(6, Math.max(...vals(d,"pitch")) + 1)]},
-  {id:"ivvr", label:"垂直速度 (ft/min)", h:130, series:[
-    {key:"ivvr", name:"垂直速度", color:"#6c3483", lw:1.3}],
-   hline:0,
-   yrange:d => [Math.min(-900, Math.min(...vals(d,"ivvr")) - 60), 120]},
-  {id:"speed", label:"速度 (kt)", h:140, series:[
-    {key:"ias", name:"IAS", color:"#b25a1f", lw:1.6},
-    {key:"gs",  name:"GS",  color:"#888888", lw:1.3}],
-   yrange:d => { const v = vals(d,"ias").concat(vals(d,"gs"));
-                 const lo = Math.min(...v), hi = Math.max(...v);
-                 return [Math.floor((lo-6)/10)*10, Math.ceil((hi+6)/10)*10]; }},
-  {id:"wow", label:"空地逻辑", h:86, step:true, series:[
-    {key:"wow_l", name:"左主轮", color:"#c0392b", lw:2.2},
-    {key:"wow_r", name:"右主轮", color:"#2980b9", lw:1.8},
-    {key:"wow_n", name:"前轮",   color:"#27ae60", lw:1.8}],
+/* Channel catalog: every channel the export records gets a switch.
+   def:true = shown by default; everything else prepared, off until opened.
+   Channels present in data but not listed here land in the misc panel. */
+const PALETTE = ["#1f6fb2","#c0392b","#27ae60","#e67e22","#8e44ad","#16a085",
+                 "#b25a1f","#2980b9","#d6336c","#6c3483","#7d6608","#117a65"];
+const PANEL_DEFS = [
+  {id:"height", label:"高度", h:130, yrange:() => [-8, 215]},
+  {id:"g", label:"垂直过载", h:130, hline:1.0},
+  {id:"pitch", label:"俯仰 / 驾驶杆", h:130, hline:0},
+  {id:"ivvr", label:"垂直速度", h:130, hline:0},
+  {id:"speed", label:"速度", h:140},
+  {id:"wow", label:"空地逻辑", h:86, step:true,
    yrange:() => [-0.35, 1.5], yticks:[[0,"AIR"],[1,"GROUND"]]},
-  {id:"spoiler", label:"扰流板 (度) / 油门杆·N1", h:160, series:[
-    {key:"spoiler", name:"扰流板", color:"#16a085", lw:2.0},
-    {key:"tla", name:"油门杆", color:"#8e44ad", lw:1.5, axis:2},
-    {key:"n1",  name:"N1",    color:"#e67e22", lw:1.3, axis:2, dash:[5,4]}],
+  {id:"spoiler", label:"扰流板 / 油门杆·N1", h:160,
    yrange:() => [0, 50], yrange2:() => [20, 62], hline2:36},
+  {id:"roll", label:"横滚 / 航向 / 操纵", h:130, hline:0},
+  {id:"flap", label:"襟翼 / 风 / 迎角", h:130},
+  {id:"brake", label:"刹车 / 反推", h:120},
+  {id:"nav", label:"导航偏差", h:120, hline:0},
+  {id:"ap", label:"自动驾驶 / 指引状态", h:96, step:true,
+   yrange:() => [-0.35, 1.5], yticks:[[0,"OFF"],[1,"ON"]]},
+  {id:"misc", label:"其他数据", h:130},
 ];
-const visible = {};   // "panelId" or "panelId:key" -> bool (default true)
-function isVis(k){ return visible[k] !== false; }
+/* key: [panel, name, unit, decimals, defaultOn, opts{color,dash,axis,lw}] */
+const CATALOG = {
+  height:["height","高度","ft",0,1,{color:"#1f6fb2",lw:1.8}],
+  altrad1:["height","无线电高度1","ft",0,0], altrad2:["height","无线电高度2","ft",0,0],
+  alt_qnh:["height","气压高度QNH","ft",0,0,{axis:2}], altpr:["height","气压高度","ft",0,0,{axis:2}],
+  g:["g","垂直过载","g",2,1,{color:"#2e7d32",lw:1.1}],
+  pitch:["pitch","俯仰","°",2,1,{color:"#b25a1f",lw:1.5}],
+  ccpl:["pitch","CCPL 左驾驶杆","°",2,1,{color:"#2980b9",dash:[6,4],lw:1.4}],
+  ccpr:["pitch","CCPR 右驾驶杆","°",2,0,{color:"#27ae60",dash:[6,4]}],
+  elevr:["pitch","升降舵","°",2,0], pitch_c:["pitch","俯仰C","°",2,0],
+  ctl_cl_fc_a_l:["pitch","杆力A","lb",1,0,{axis:2}],
+  ctl_cl_fc_b_l:["pitch","杆力B","lb",1,0,{axis:2}],
+  ivvr:["ivvr","垂直速度","ft/min",0,1,{color:"#6c3483",lw:1.3}],
+  ivv_c:["ivvr","垂直速度C","ft/min",0,0], ivv_cmd:["ivvr","垂直速度指令","ft/min",0,0],
+  ivvsel:["ivvr","选择垂直速度","ft/min",0,0],
+  ias:["speed","IAS","kt",0,1,{color:"#b25a1f",lw:1.6}],
+  gs:["speed","GS","kt",0,1,{color:"#888888",lw:1.3}],
+  fmc_ias:["speed","FMC速度","kt",0,0], selspd:["speed","选择速度","kt",0,0],
+  flap_maneuver_speed:["speed","襟翼机动速度","kt",0,0],
+  mach:["speed","马赫数","",3,0,{axis:2}], selmach:["speed","选择马赫","",3,0,{axis:2}],
+  wow_l:["wow","左主轮","",0,1,{color:"#c0392b",lw:2.2}],
+  wow_r:["wow","右主轮","",0,1,{color:"#2980b9",lw:1.8}],
+  wow_n:["wow","前轮","",0,1,{color:"#27ae60",lw:1.8}],
+  air_ground:["wow","空地","",0,0], gearldl:["wow","左轮放下锁定","",0,0],
+  gearldn:["wow","前轮放下锁定","",0,0], gearldr:["wow","右轮放下锁定","",0,0],
+  ldg_sel_dw:["wow","起落架手柄放下","",0,0],
+  spoiler:["spoiler","扰流板","°",1,1,{color:"#16a085",lw:2.0}],
+  tla:["spoiler","油门杆均值","°",1,1,{color:"#8e44ad",axis:2,lw:1.5}],
+  n1:["spoiler","N1-1","%",1,1,{color:"#e67e22",axis:2,dash:[5,4],lw:1.3}],
+  eng2n1:["spoiler","N1-2","%",1,0,{axis:2,dash:[5,4]}],
+  eng1tla:["spoiler","油门杆1","°",1,0,{axis:2}], eng2tla:["spoiler","油门杆2","°",1,0,{axis:2}],
+  spoil3:["spoiler","扰流板3","°",1,0], spoil4:["spoiler","扰流板4","°",1,0],
+  spoil9:["spoiler","扰流板9","°",1,0], spoil10:["spoiler","扰流板10","°",1,0],
+  spd_brkc:["spoiler","减速板展开","",0,0], spdbrkarm:["spoiler","减速板预位灯","",0,0],
+  roll:["roll","横滚","°",2,0], head_mag:["roll","磁航向","°",1,0,{axis:2}],
+  cwpl:["roll","左驾驶盘","°",1,0], cwpr:["roll","右驾驶盘","°",1,0],
+  aill:["roll","左副翼","°",2,0], ailr:["roll","右副翼","°",2,0],
+  rudder:["roll","方向舵","°",2,0], rudpdlfrc:["roll","脚蹬力","lb",1,0,{axis:2}],
+  ctl_wl_fc_l:["roll","盘力","lb",1,0,{axis:2}],
+  flap_lever_c:["flap","襟翼手柄","°",1,0], flap1:["flap","襟翼1","°",1,0],
+  flap2:["flap","襟翼2","°",1,0], windspdr:["flap","风速","kt",1,0],
+  winddirr:["flap","风向","°",0,0,{axis:2}],
+  aoal:["flap","迎角左","°",2,0], aoar:["flap","迎角右","°",2,0],
+  brkprss1:["brake","刹车压力1","psi",0,0], brkprss2:["brake","刹车压力2","psi",0,0],
+  eng1trdp:["brake","反推1","",0,0], eng2trdp:["brake","反推2","",0,0],
+  athrottle:["brake","自动油门","",0,0],
+  loc_dev1_c:["nav","航向道偏差","dot",2,0], glide_dev1_c:["nav","下滑道偏差","dot",2,0],
+  dme1dist:["nav","DME1距离","nm",1,0,{axis:2}], dme2dist:["nav","DME2距离","nm",1,0,{axis:2}],
+  ap_engaged:["ap","自动驾驶接通","",0,0], cmd_a_r:["ap","CMD A","",0,0],
+  cmd_b_r:["ap","CMD B","",0,0], cws_a_r:["ap","CWS A","",0,0], cws_b_r:["ap","CWS B","",0,0],
+  fd_1:["ap","FD1","",0,0], fd_2:["ap","FD2","",0,0],
+  gsegd:["ap","下滑道接通","",0,0], gs_arm:["ap","下滑道预位","",0,0],
+  vor_loc_eng:["ap","航向道接通","",0,0], vor_loc_arm:["ap","航向道预位","",0,0],
+  lnav_egd:["ap","LNAV接通","",0,0], vs_eng:["ap","VS接通","",0,0],
+  alt_hold_r:["ap","高度保持","",0,0], toga:["ap","TOGA","",0,0],
+};
+let PANELS = [];
+function buildPanelDefs(){
+  PANELS = PANEL_DEFS.map(d => ({...d, series: []}));
+  const byId = {}; PANELS.forEach(p => byId[p.id] = p);
+  let ci = 0;
+  const keys = Object.keys(cur.series).filter(k => cur.series[k]);
+  const ordered = Object.keys(CATALOG).filter(k => keys.includes(k))
+    .concat(keys.filter(k => !(k in CATALOG)).sort());
+  for (const key of ordered){
+    const c = CATALOG[key] || ["misc", key.toUpperCase(), "", 2, 0];
+    const o = c[5] || {};
+    byId[c[0]].series.push({key, name: c[1], unit: c[2], nd: c[3],
+      def: !!c[4], color: o.color || PALETTE[ci++ % PALETTE.length],
+      dash: o.dash, axis: o.axis, lw: o.lw || 1.3});
+  }
+  PANELS = PANELS.filter(p => p.series.length);
+}
+const visible = {};   // "panelId" or "panelId:key" -> bool override
+function isVis(k, def){
+  if (visible[k] !== undefined) return visible[k];
+  return def === undefined ? true : def;
+}
+function seriesVis(p, sr){ return isVis(p.id + ":" + sr.key, sr.def); }
 
 function vals(d, key){
   const s = d.series[key];
@@ -241,46 +310,68 @@ async function showFlight(file){
       · 高度 ${num(s.true_td_height_ft,0)} ft
       · 比主轮 WOW 早 ${num(s.true_td_before_wow_s,2)} s`;
   } else td.style.display = "none";
+  buildPanelDefs();
   buildToggles();
   buildPanels();
   drawAll();
   updateReadout();
 }
+let switchesOpen = false;
+function panelDefaultOn(p){ return p.series.some(sr => sr.def); }
 function buildToggles(){
   const tg = $("toggles");
   tg.innerHTML = "";
   for (const p of PANELS){
-    if (!p.series.some(sr => cur.series[sr.key])) continue;
     const chip = document.createElement("button");
-    chip.className = "chip" + (isVis(p.id) ? " on" : "");
-    chip.textContent = p.label.split(" (")[0];
-    chip.onclick = () => { visible[p.id] = !isVis(p.id);
-      chip.classList.toggle("on", isVis(p.id)); buildPanels(); drawAll(); };
+    chip.className = "chip" + (isVis(p.id, panelDefaultOn(p)) ? " on" : "");
+    chip.textContent = p.label;
+    chip.onclick = () => { visible[p.id] = !isVis(p.id, panelDefaultOn(p));
+      chip.classList.toggle("on", visible[p.id]); buildPanels(); drawAll(); };
     tg.appendChild(chip);
-    if (p.series.length > 1){
-      for (const sr of p.series){
-        if (!cur.series[sr.key]) continue;
-        const k = p.id + ":" + sr.key;
-        const c2 = document.createElement("button");
-        c2.className = "chip" + (isVis(k) ? " on" : "");
-        c2.innerHTML = `<span class="dot" style="background:${sr.color}"></span>${sr.name}`;
-        c2.onclick = () => { visible[k] = !isVis(k);
-          c2.classList.toggle("on", isVis(k)); drawAll(); };
-        tg.appendChild(c2);
-      }
-    }
   }
+  const swBtn = document.createElement("button");
+  swBtn.className = "chip" + (switchesOpen ? " on" : "");
+  swBtn.textContent = switchesOpen ? "收起数据开关" : "全部数据开关 ▾";
+  swBtn.onclick = () => { switchesOpen = !switchesOpen; buildToggles(); };
+  tg.appendChild(swBtn);
+  if (!switchesOpen) return;
+  const box = document.createElement("div");
+  box.id = "switchBox";
+  for (const p of PANELS){
+    const head = document.createElement("div");
+    head.className = "swHead"; head.textContent = p.label;
+    box.appendChild(head);
+    const row = document.createElement("div");
+    row.className = "swRow";
+    for (const sr of p.series){
+      const k = p.id + ":" + sr.key;
+      const c2 = document.createElement("button");
+      c2.className = "chip" + (seriesVis(p, sr) ? " on" : "");
+      c2.innerHTML = `<span class="dot" style="background:${sr.color}"></span>${sr.name}`;
+      c2.onclick = () => {
+        visible[k] = !seriesVis(p, sr);
+        c2.classList.toggle("on", visible[k]);
+        if (visible[k] && !isVis(p.id, panelDefaultOn(p))){
+          visible[p.id] = true; buildToggles();
+        }
+        buildPanels(); drawAll(); updateReadout();
+      };
+      row.appendChild(c2);
+    }
+    box.appendChild(row);
+  }
+  tg.appendChild(box);
 }
 function buildPanels(){
   const wrap = $("panels");
   wrap.innerHTML = "";
   for (const p of PANELS){
-    if (!isVis(p.id)) continue;
+    if (!isVis(p.id, panelDefaultOn(p))) continue;
     if (!p.series.some(sr => cur.series[sr.key])) continue;
     const div = document.createElement("div");
     div.className = "panel";
     div.innerHTML = `<div class="plabel"><span>${p.label}</span>
-      <span>${p.series.filter(sr => cur.series[sr.key])
+      <span>${p.series.filter(sr => seriesVis(p, sr))
         .map(sr => `<span style="color:${sr.color}">— ${sr.name}</span>`).join(" ")}</span></div>`;
     const cv = document.createElement("canvas");
     cv.dataset.panel = p.id;
@@ -300,9 +391,21 @@ function drawPanel(cv, p){
   const iw = W - PADL - PADR, ih = H - PADT - PADB;
   const dur = cur.duration_s;
   const X = t => PADL + iw * t / dur;
-  const [y0, y1] = p.yrange(cur);
+  const autoRange = axis => {
+    let lo = Infinity, hi = -Infinity;
+    for (const sr of p.series){
+      if (!seriesVis(p, sr) || (sr.axis || 1) !== axis) continue;
+      for (const v of vals(cur, sr.key)){ if (v < lo) lo = v; if (v > hi) hi = v; }
+    }
+    if (!isFinite(lo)) return axis === 2 ? [20, 62] : [0, 1];
+    if (hi - lo < 1e-9){ hi += 0.5; lo -= 0.5; }
+    const pad = (hi - lo) * 0.12;
+    return [lo - pad, hi + pad];
+  };
+  const [y0, y1] = p.yrange ? p.yrange(cur) : autoRange(1);
   const Y = v => PADT + ih * (1 - (v - y0) / (y1 - y0));
-  const [z0, z1] = p.yrange2 ? p.yrange2(cur) : [0, 1];
+  const hasAxis2 = p.series.some(sr => sr.axis === 2 && seriesVis(p, sr));
+  const [z0, z1] = p.yrange2 ? p.yrange2(cur) : autoRange(2);
   const Y2 = v => PADT + ih * (1 - (v - z0) / (z1 - z0));
   ctx.font = "10px -apple-system, sans-serif";
   // grid + y labels
@@ -316,7 +419,7 @@ function drawPanel(cv, p){
     ctx.beginPath(); ctx.moveTo(PADL, Y(v)); ctx.lineTo(PADL + iw, Y(v)); ctx.stroke();
     ctx.fillStyle = AXIS; ctx.fillText(lbl, PADL - 5, Y(v));
   }
-  if (p.yrange2){
+  if (hasAxis2){
     ctx.textAlign = "left";
     for (let i = 0; i <= 4; i++){
       const v = z0 + (z1 - z0) * i / 4;
@@ -383,7 +486,7 @@ function drawPanel(cv, p){
   }
   // series
   for (const sr of p.series){
-    if (!isVis(p.id + ":" + sr.key)) continue;
+    if (!seriesVis(p, sr)) continue;
     const s = cur.series[sr.key];
     if (!s) continue;
     const YY = sr.axis === 2 ? Y2 : Y;
@@ -418,18 +521,12 @@ function drawPanel(cv, p){
     ctx.strokeStyle = "#d6336c"; ctx.lineWidth = 1.4; ctx.globalAlpha = 0.9;
     ctx.beginPath(); ctx.moveTo(x, PADT); ctx.lineTo(x, PADT + ih); ctx.stroke();
     ctx.globalAlpha = 1;
-    const FMT = {height:v=>v.toFixed(0)+" ft", g:v=>v.toFixed(2)+" g",
-      pitch:v=>v.toFixed(2)+"°", ivvr:v=>v.toFixed(0)+" ft/min",
-      ias:v=>v.toFixed(0)+" kt", gs:v=>v.toFixed(0)+" kt",
-      wow_l:v=>v>=1?"GROUND":"AIR", wow_r:v=>v>=1?"GROUND":"AIR",
-      wow_n:v=>v>=1?"GROUND":"AIR", spoiler:v=>v.toFixed(1)+"°",
-      tla:v=>v.toFixed(1)+"°", n1:v=>v.toFixed(1)+"%"};
     ctx.font = "bold 11.5px -apple-system, sans-serif";
     // labels ordered by their line's vertical position at the crosshair,
     // re-sorted on every move; each label sits near its dot, collisions pushed apart
     const labels = [];
     for (const sr of p.series){
-      if (!isVis(p.id + ":" + sr.key)) continue;
+      if (!seriesVis(p, sr)) continue;
       const s = cur.series[sr.key];
       if (!s) continue;
       const v = nearest(s, crossT);
@@ -438,7 +535,7 @@ function drawPanel(cv, p){
       const dy = YY(v);
       ctx.fillStyle = sr.color;
       ctx.beginPath(); ctx.arc(x, dy, 3.5, 0, 2 * Math.PI); ctx.fill();
-      labels.push({sr, dy, txt: sr.name + " " + (FMT[sr.key] ? FMT[sr.key](v) : v)});
+      labels.push({sr, dy, txt: sr.name + " " + v.toFixed(sr.nd) + (sr.unit ? " " + sr.unit : "")});
     }
     labels.sort((a, b) => a.dy - b.dy);
     let prevY = -Infinity;
@@ -523,27 +620,23 @@ document.addEventListener("selectstart", e => e.preventDefault());
 function updateReadout(){
   const ro = $("readout");
   if (!cur || crossT === null){ ro.style.display = "none"; return; }
-  const S = cur.series, t = crossT;
-  const wow = k => { const v = nearest(S[k], t);
-    return v === null ? "—" : (v >= 1 ? "GROUND" : "AIR"); };
-  const ias = nearest(S.ias, t);
-  const items = [
-    ["高度", num(nearest(S.height, t), 0) + " ft"],
-    ["垂直过载", num(nearest(S.g, t), 2) + " g"],
-    ["俯仰", num(nearest(S.pitch, t), 2) + "°"],
-    ["下降率", num(nearest(S.ivvr, t), 0) + " ft/min"],
-    ["IAS", num(ias, 0) + " kt" + (cur.vref && ias !== null
-        ? " (Vref" + signed(ias - cur.vref) + ")" : "")],
-    ["GS", num(nearest(S.gs, t), 0) + " kt"],
-    ["减速板", num(nearest(S.spoiler, t), 1) + "°"],
-    ["油门杆/N1", num(nearest(S.tla, t), 1) + "° / " + num(nearest(S.n1, t), 1) + "%"],
-    ["WOW 左", wow("wow_l")], ["WOW 右", wow("wow_r")], ["WOW 前", wow("wow_n")],
-    ["t", "+" + t.toFixed(2) + " s"],
-  ];
+  const items = [];
+  for (const p of PANELS){
+    if (!isVis(p.id, panelDefaultOn(p))) continue;
+    for (const sr of p.series){
+      if (!seriesVis(p, sr)) continue;
+      const v = nearest(cur.series[sr.key], crossT);
+      let txt = v === null ? "—" : v.toFixed(sr.nd) + (sr.unit ? " " + sr.unit : "");
+      if (sr.key === "ias" && cur.vref && v !== null)
+        txt += " (Vref" + signed(v - cur.vref) + ")";
+      if (p.id === "wow" && v !== null) txt = v >= 1 ? "GROUND" : "AIR";
+      items.push([sr.name, txt, sr.color]);
+    }
+  }
   ro.style.display = "";
-  ro.innerHTML = `<div class="rt">${fmtClock(cur.base_beijing_sec, t)} 北京时间</div>
-    <div class="grid">${items.map(([k, v]) =>
-      `<div><span class="k">${k}</span> <span class="v">${v}</span></div>`).join("")}</div>`;
+  ro.innerHTML = `<div class="rt">${fmtClock(cur.base_beijing_sec, crossT)} 北京时间</div>
+    <div class="grid">${items.map(([k, v, c]) =>
+      `<div><span class="k" style="color:${c}">${k}</span> <span class="v">${v}</span></div>`).join("")}</div>`;
 }
 /* ---------- routing ---------- */
 async function route(){

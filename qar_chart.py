@@ -425,6 +425,46 @@ def analyze(xlsx_path, meta, png_path):
             "n1": _pack(t_n1, v_n1, 1),
         },
     }
+    # every remaining channel, so the web viewer can offer a switch for
+    # anything the export recorded (Mike 2026-12-29). Numeric channels as-is;
+    # discrete channels mapped to 0/1 when their values are unambiguous.
+    _POS = {"GROUND", "TRUE", "ENGAGED", "ENGAGE", "ON", "SELECTED",
+            "DEPLOYED", "LIGHT ON", "DOWN", "KEYED", "SELECT"}
+    _NEG = {"AIR", "-", "NOT ARM", "NOT ARMED", "NOT ENGAGE", "NOT DEPLOY",
+            "NOT UP", "UP", "NOT_KEYED", "NO Deicing", "NO NAV PAT", "nan"}
+    _done = {"HEIGHT", "ACCVERT", "PITCH", "IVVR", "IAS", "GS_C",
+             "GEARWOWL", "GEARWOWR", "GEARWOWN", "SPDBRKANGLE",
+             "Time", "FLIGHT_PHASE"}
+    _bases = []
+    for _c in df.columns:
+        _b = str(_c).split(".")[0]
+        if _b not in _bases:
+            _bases.append(_b)
+    for _b in _bases:
+        if _b in _done:
+            continue
+        _key = _b.lower()
+        if _key in _data["series"]:
+            continue
+        _cols = _subcols(df, _b)
+        try:
+            _t, _v = _series(df, _b, r_start, r_end, base_sec)
+            if _v is not None and np.isfinite(_v).any():
+                _data["series"][_key] = _pack(_t, _v, 3)
+            continue
+        except (ValueError, TypeError):
+            pass
+        _vals = set(df.loc[r_start:r_end, _cols].astype(str).to_numpy().ravel())
+        if _vals and _vals <= (_POS | _NEG):
+            _n = len(_cols)
+            _t, _v = [], []
+            for _i in range(r_start, r_end + 1):
+                _row = df.loc[_i, _cols].astype(str).to_numpy()
+                for _k, _x in enumerate(_row):
+                    _t.append((_i - r_start) + _k / _n)
+                    _v.append(1.0 if _x in _POS else 0.0)
+            _data["series"][_key] = _pack(np.array(_t), np.array(_v), 0)
+
     _json_path = png_path.replace("_chart.png", "_data.json")
     if _json_path == png_path:
         _json_path = png_path + ".json"
