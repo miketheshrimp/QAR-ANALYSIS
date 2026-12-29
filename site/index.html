@@ -18,7 +18,10 @@
       --chip:#262a32; --chip-on:#2f7fc4;
     }
   }
-  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;
+    -webkit-user-select:none!important; user-select:none!important;
+    -webkit-touch-callout:none!important}
+  canvas{touch-action:pan-y}
   body{margin:0; background:var(--bg); color:var(--text);
        font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
        font-size:15px; line-height:1.45}
@@ -377,12 +380,20 @@ function drawPanel(cv, p){
     ctx.fillText("峰值 " + cur.peak_g.v.toFixed(2) + "g", x + 9, y - 4);
     ctx.font = "10px -apple-system, sans-serif";
   }
-  // crosshair
+  // crosshair with in-panel value labels
   if (crossT !== null){
     const x = X(crossT);
     ctx.strokeStyle = "#d6336c"; ctx.lineWidth = 1.4; ctx.globalAlpha = 0.9;
     ctx.beginPath(); ctx.moveTo(x, PADT); ctx.lineTo(x, PADT + ih); ctx.stroke();
     ctx.globalAlpha = 1;
+    const FMT = {height:v=>v.toFixed(0)+" ft", g:v=>v.toFixed(2)+" g",
+      pitch:v=>v.toFixed(2)+"°", ivvr:v=>v.toFixed(0)+" ft/min",
+      ias:v=>v.toFixed(0)+" kt", gs:v=>v.toFixed(0)+" kt",
+      wow_l:v=>v>=1?"GROUND":"AIR", wow_r:v=>v>=1?"GROUND":"AIR",
+      wow_n:v=>v>=1?"GROUND":"AIR", spoiler:v=>v.toFixed(1)+"°",
+      tla:v=>v.toFixed(1)+"°", n1:v=>v.toFixed(1)+"%"};
+    ctx.font = "bold 11.5px -apple-system, sans-serif";
+    let ly = PADT + 8;
     for (const sr of p.series){
       if (!isVis(p.id + ":" + sr.key)) continue;
       const s = cur.series[sr.key];
@@ -392,7 +403,19 @@ function drawPanel(cv, p){
       const YY = sr.axis === 2 ? Y2 : Y;
       ctx.fillStyle = sr.color;
       ctx.beginPath(); ctx.arc(x, YY(v), 3.5, 0, 2 * Math.PI); ctx.fill();
+      const txt = sr.name + " " + (FMT[sr.key] ? FMT[sr.key](v) : v);
+      const tw = ctx.measureText(txt).width;
+      const flip = x + 10 + tw > PADL + iw;
+      const tx = flip ? x - 10 - tw : x + 10;
+      ctx.fillStyle = dark ? "rgba(16,18,22,.85)" : "rgba(255,255,255,.9)";
+      ctx.fillRect(tx - 3, ly - 8, tw + 6, 15);
+      ctx.strokeStyle = sr.color; ctx.lineWidth = 1;
+      ctx.strokeRect(tx - 3, ly - 8, tw + 6, 15);
+      ctx.fillStyle = sr.color; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.fillText(txt, tx, ly);
+      ly += 17;
     }
+    ctx.font = "10px -apple-system, sans-serif";
   }
 }
 function drawAll(){
@@ -405,37 +428,54 @@ function drawAll(){
 /* ---------- crosshair interaction: long-press + slide (touch), drag (mouse) ---------- */
 function attachPointer(cv){
   let timer = null, active = false, startX = 0, startY = 0;
-  const setFromEvent = e => {
+  const setFromXY = clientX => {
     const r = cv.getBoundingClientRect();
     const iw = r.width - PADL - PADR;
-    let t = (e.clientX - r.left - PADL) / iw * cur.duration_s;
+    let t = (clientX - r.left - PADL) / iw * cur.duration_s;
     crossT = Math.max(0, Math.min(cur.duration_s, t));
     drawAll(); updateReadout();
   };
-  cv.addEventListener("pointerdown", e => {
-    startX = e.clientX; startY = e.clientY;
-    if (e.pointerType === "mouse"){
-      active = true; cv.setPointerCapture(e.pointerId); setFromEvent(e);
-    } else {
-      timer = setTimeout(() => {
-        active = true;
-        try { cv.setPointerCapture(e.pointerId); } catch(_){}
-        if (navigator.vibrate) navigator.vibrate(10);
-        setFromEvent(e);
-      }, 280);
+  const activate = clientX => {
+    active = true;
+    if (timer){ clearTimeout(timer); timer = null; }
+    if (navigator.vibrate) navigator.vibrate(10);
+    setFromXY(clientX);
+  };
+  // touch: long-press (250ms) OR horizontal slide activates crosshair;
+  // vertical movement stays page scroll (touch-action: pan-y)
+  cv.addEventListener("touchstart", e => {
+    const t0 = e.touches[0];
+    startX = t0.clientX; startY = t0.clientY; active = false;
+    timer = setTimeout(() => activate(t0.clientX), 250);
+  }, {passive: true});
+  cv.addEventListener("touchmove", e => {
+    const t0 = e.touches[0];
+    if (active){ e.preventDefault(); setFromXY(t0.clientX); return; }
+    const dx = t0.clientX - startX, dy = t0.clientY - startY;
+    if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.5){
+      e.preventDefault(); activate(t0.clientX);
+    } else if (Math.abs(dy) > 14 && timer){
+      clearTimeout(timer); timer = null;   // vertical scroll
     }
+  }, {passive: false});
+  const endTouch = () => { active = false;
+    if (timer){ clearTimeout(timer); timer = null; } };
+  cv.addEventListener("touchend", endTouch);
+  cv.addEventListener("touchcancel", endTouch);
+  // mouse: drag
+  cv.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "mouse") return;
+    active = true;
+    try { cv.setPointerCapture(e.pointerId); } catch(_){}
+    setFromXY(e.clientX);
   });
   cv.addEventListener("pointermove", e => {
-    if (active){ e.preventDefault(); setFromEvent(e); }
-    else if (timer && Math.hypot(e.clientX - startX, e.clientY - startY) > 12){
-      clearTimeout(timer); timer = null;   // it's a scroll, not a long-press
-    }
+    if (e.pointerType === "mouse" && active) setFromXY(e.clientX);
   });
-  const end = () => { active = false; if (timer){ clearTimeout(timer); timer = null; } };
-  cv.addEventListener("pointerup", end);
-  cv.addEventListener("pointercancel", end);
-  cv.style.touchAction = "pan-y";
+  cv.addEventListener("pointerup", () => { active = false; });
 }
+document.addEventListener("contextmenu", e => e.preventDefault());
+document.addEventListener("selectstart", e => e.preventDefault());
 function updateReadout(){
   const ro = $("readout");
   if (!cur || crossT === null){ ro.style.display = "none"; return; }
