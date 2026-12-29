@@ -119,7 +119,7 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v1.9";
+const SITE_VERSION = "v2.0";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -626,37 +626,63 @@ function drawPanel(cv, p){
   }
 }
 function attachDrag(div, p){
+  // Placeholder method (reviewed with Gemini 2026-12-29): dragged panel goes
+  // position:fixed following the finger; a same-height placeholder holds its
+  // slot in the flow and moves as the panel center crosses siblings.
+  // Never mix transform + insertBefore: rects get polluted and panels overlap.
   const handle = div.querySelector(".dragHandle");
   handle.addEventListener("pointerdown", e => {
     e.preventDefault();
     const wrap = $("panels");
     const startY = e.clientY;
-    let dy = 0;
-    div.classList.add("dragging");
+    const startRect = div.getBoundingClientRect();
+    let lastClientY = e.clientY;
     try { handle.setPointerCapture(e.pointerId); } catch(_){}
-    const move = ev => {
-      dy = ev.clientY - startY;
-      div.style.transform = `translateY(${dy}px)`;
-      const rect = div.getBoundingClientRect();
-      const mid = rect.top + rect.height / 2;
-      for (const sib of [...wrap.children]){
-        if (sib === div) continue;
+    const placeholder = document.createElement("div");
+    placeholder.style.height = startRect.height + "px";
+    placeholder.style.marginBottom = "8px";
+    placeholder.style.border = "1.5px dashed var(--border)";
+    placeholder.style.borderRadius = "12px";
+    wrap.insertBefore(placeholder, div);
+    div.classList.add("dragging");
+    div.style.position = "fixed";
+    div.style.left = startRect.left + "px";
+    div.style.top = startRect.top + "px";
+    div.style.width = startRect.width + "px";
+    div.style.margin = "0";
+    div.style.zIndex = "1000";
+    const place = () => {
+      const dy = lastClientY - startY;
+      div.style.top = (startRect.top + dy) + "px";
+      const center = startRect.top + dy + startRect.height / 2;
+      const sibs = [...wrap.children].filter(el => el !== div && el !== placeholder);
+      let target = null;
+      for (const sib of sibs){
         const r = sib.getBoundingClientRect();
-        const sibMid = r.top + r.height / 2;
-        if (dy < 0 && mid < sibMid && div.previousElementSibling === sib){
-          wrap.insertBefore(div, sib); break;
-        }
-        if (dy > 0 && mid > sibMid && div.nextElementSibling === sib){
-          wrap.insertBefore(sib, div); break;
-        }
+        if (center < r.top + r.height / 2){ target = sib; break; }
       }
+      if (target) wrap.insertBefore(placeholder, target);
+      else wrap.appendChild(placeholder);
     };
+    // auto-scroll when finger nears viewport edge, so long drags work
+    const scroller = setInterval(() => {
+      const edge = 70;
+      if (lastClientY < edge) window.scrollBy(0, -10);
+      else if (lastClientY > window.innerHeight - edge) window.scrollBy(0, 10);
+      else return;
+      place();
+    }, 30);
+    const move = ev => { lastClientY = ev.clientY; place(); };
     const up = () => {
+      clearInterval(scroller);
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", up);
       handle.removeEventListener("pointercancel", up);
+      wrap.insertBefore(div, placeholder);
+      placeholder.remove();
       div.classList.remove("dragging");
-      div.style.transform = "";
+      div.style.position = ""; div.style.left = ""; div.style.top = "";
+      div.style.width = ""; div.style.margin = ""; div.style.zIndex = "";
       const order = [...wrap.children].map(el => el.dataset.panel);
       const rest = PANELS.map(x => x.id).filter(id => !order.includes(id));
       const full = order.concat(rest);
