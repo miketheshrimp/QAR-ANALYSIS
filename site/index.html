@@ -113,7 +113,7 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v1.4";
+const SITE_VERSION = "v1.5";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -326,7 +326,11 @@ function buildToggles(){
     chip.className = "chip" + (isVis(p.id, panelDefaultOn(p)) ? " on" : "");
     chip.textContent = p.label;
     chip.onclick = () => { visible[p.id] = !isVis(p.id, panelDefaultOn(p));
-      chip.classList.toggle("on", visible[p.id]); buildPanels(); drawAll(); };
+      if (visible[p.id] && !p.series.some(sr => seriesVis(p, sr)))
+        for (const sr of p.series) visible[p.id + ":" + sr.key] = true;
+      chip.classList.toggle("on", visible[p.id]);
+      if (switchesOpen) buildToggles();
+      buildPanels(); drawAll(); updateReadout(); };
     tg.appendChild(chip);
   }
   const swBtn = document.createElement("button");
@@ -482,6 +486,12 @@ function drawPanel(cv, p){
       ctx.fillStyle = e.color; ctx.textAlign = "left"; ctx.textBaseline = "top";
       ctx.fillText(e.label, lx, ly);
     }
+    ctx.font = "10px -apple-system, sans-serif";
+  }
+  if (!p.series.some(sr => seriesVis(p, sr))){
+    ctx.fillStyle = AXIS; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "12px -apple-system, sans-serif";
+    ctx.fillText("该面板数据未打开 — 点「全部数据开关」选择", PADL + iw / 2, PADT + ih / 2);
     ctx.font = "10px -apple-system, sans-serif";
   }
   // series
