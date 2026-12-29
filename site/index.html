@@ -32,6 +32,15 @@
   header .sub{color:var(--muted); font-size:12px}
   #backBtn{display:none; border:1px solid var(--border); background:var(--chip);
            color:var(--text); border-radius:8px; padding:5px 12px; font-size:14px}
+  header .spacer{flex:1}
+  #verBox{display:flex; align-items:center; gap:8px}
+  #verTag{color:var(--muted); font-size:12px}
+  #refreshBtn{border:1px solid var(--border); background:var(--chip);
+           color:var(--text); border-radius:8px; padding:5px 12px; font-size:14px;
+           cursor:pointer}
+  #homeBtn{display:block; width:100%; margin:4px 0 14px; padding:11px;
+           border:1px solid var(--border); background:var(--chip);
+           color:var(--text); border-radius:12px; font-size:15px; cursor:pointer}
   main{max-width:900px; margin:0 auto; padding:12px 10px 90px}
   .flight{display:block; width:100%; text-align:left; background:var(--card);
           border:1px solid var(--border); border-radius:12px;
@@ -75,15 +84,19 @@
 </head>
 <body>
 <header>
-  <button id="backBtn">‹ 返回</button>
+  <button id="backBtn">‹ 返回首页</button>
   <div>
     <h1>QAR 落地分析</h1>
     <div class="sub" id="headSub">无线电高度 200 英尺 → 反推打开 · 北京时间</div>
   </div>
+  <div class="spacer"></div>
+  <div id="verBox"><span id="verTag"></span>
+    <button id="refreshBtn">↻ 刷新</button></div>
 </header>
 <main>
   <div id="listView"></div>
   <div id="chartView" style="display:none">
+    <button id="homeBtn">‹ 返回首页</button>
     <div id="summaryCard"></div>
     <div id="trueTd" style="display:none"></div>
     <div id="toggles"></div>
@@ -96,6 +109,7 @@
 
 <script>
 "use strict";
+const SITE_VERSION = "v1.3";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -178,6 +192,7 @@ function showList(){
   $("chartView").style.display = "none";
   $("readout").style.display = "none";
   $("backBtn").style.display = "none";
+  $("verBox").style.display = "";
   $("headSub").textContent = "无线电高度 200 英尺 → 反推打开 · 北京时间";
   const lv = $("listView");
   lv.style.display = "";
@@ -205,6 +220,7 @@ async function showFlight(file){
   $("listView").style.display = "none";
   $("chartView").style.display = "";
   $("backBtn").style.display = "";
+  $("verBox").style.display = "none";
   const s = cur.summary || {};
   $("headSub").textContent = `${s.flightNo || ""} ${s.segment || ""} · ${s.flightDateUtc || ""}`;
   $("summaryCard").innerHTML =
@@ -343,11 +359,27 @@ function drawPanel(cv, p){
     ctx.setLineDash(e.kind === "true_td" ? [] : [4, 4]);
     ctx.beginPath(); ctx.moveTo(x, PADT); ctx.lineTo(x, PADT + ih); ctx.stroke();
     ctx.setLineDash([]); ctx.globalAlpha = 1;
-    if (p.id === "height"){
+  }
+  if (p.id === "height"){
+    // horizontal event labels, staggered over levels so dense ones near
+    // touchdown don't squeeze together; leader tick from label to its line
+    ctx.font = "10.5px -apple-system, sans-serif";
+    const evs = [...cur.events].sort((a, b) => a.t - b.t);
+    const levelEnd = [];
+    for (const e of evs){
+      const x = X(e.t);
+      const tw = ctx.measureText(e.label).width;
+      let lv = 0;
+      while (lv < levelEnd.length && x - 2 < levelEnd[lv] + 6) lv++;
+      const lx = Math.min(Math.max(x + 3, PADL + 2), PADL + iw - tw - 2);
+      levelEnd[lv] = lx + tw;
+      const ly = PADT + 3 + lv * 14;
+      ctx.fillStyle = dark ? "rgba(16,18,22,.8)" : "rgba(255,255,255,.85)";
+      ctx.fillRect(lx - 2, ly - 1, tw + 4, 13);
       ctx.fillStyle = e.color; ctx.textAlign = "left"; ctx.textBaseline = "top";
-      ctx.save(); ctx.translate(x + 3, PADT + 2); ctx.rotate(Math.PI / 2);
-      ctx.fillText(e.label, 0, 0); ctx.restore();
+      ctx.fillText(e.label, lx, ly);
     }
+    ctx.font = "10px -apple-system, sans-serif";
   }
   // series
   for (const sr of p.series){
@@ -527,6 +559,12 @@ async function route(){
   }
 }
 $("backBtn").onclick = () => { location.hash = ""; };
+$("homeBtn").onclick = () => { location.hash = ""; };
+$("verTag").textContent = "版本 " + SITE_VERSION;
+$("refreshBtn").onclick = () => {
+  // cache-busting reload: always pick up the latest deployed version + data
+  location.replace(location.pathname + "?r=" + Date.now());
+};
 window.addEventListener("hashchange", route);
 let rzT = null;
 window.addEventListener("resize", () => {
