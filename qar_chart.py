@@ -234,7 +234,7 @@ def analyze(xlsx_path, meta, png_path):
         a.plot(t_iv, v_iv, color="#6c3483", lw=1.2, marker=".", ms=3)
         a.axhline(0, color="gray", ls=":", lw=1)
         lo = min(-900, np.nanmin(v_iv) - 60)
-        a.set_ylim(120, lo)  # inverted: descent at top (Mike's preference)
+        a.set_ylim(lo, 120)  # normal orientation: descent downward (Mike 2026-12-29)
         a.set_ylabel("垂直速度 (ft/min)", fontsize=11)
         a.grid(True, alpha=0.3)
 
