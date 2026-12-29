@@ -82,6 +82,10 @@
              border-radius:12px; padding:8px 10px; background:var(--card)}
   .swHead{font-size:12px; color:var(--muted); margin:6px 0 4px}
   .swRow{display:flex; flex-wrap:wrap; gap:6px}
+  .plabel .dragHandle{cursor:grab; touch-action:none; user-select:none;
+                      -webkit-user-select:none; padding:2px 4px 2px 0}
+  .panel.dragging{opacity:.85; position:relative; z-index:5;
+                  box-shadow:0 6px 18px rgba(0,0,0,.25)}
   #monthTabs{display:flex; flex-wrap:wrap; gap:6px; margin:2px 0 12px}
   #monthTabs .chip{font-size:14px; padding:6px 14px}
   #hint{color:var(--muted); font-size:12.5px; text-align:center; margin:4px 0 10px}
@@ -115,7 +119,7 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v1.8";
+const SITE_VERSION = "v1.9";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -221,6 +225,13 @@ function buildPanelDefs(){
       dash: o.dash, axis: o.axis, lw: o.lw || 1.3});
   }
   PANELS = PANELS.filter(p => p.series.length);
+  try {
+    const order = JSON.parse(localStorage.getItem("qarPanelOrder") || "[]");
+    if (order.length) PANELS.sort((a, b) => {
+      const ia = order.indexOf(a.id), ib = order.indexOf(b.id);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+  } catch(_){}
 }
 const visible = {};   // "panelId" or "panelId:key" -> bool override
 function isVis(k, def){
@@ -394,7 +405,8 @@ function buildPanels(){
     if (!p.series.some(sr => cur.series[sr.key])) continue;
     const div = document.createElement("div");
     div.className = "panel";
-    div.innerHTML = `<div class="plabel"><span>${p.label}</span>
+    div.dataset.panel = p.id;
+    div.innerHTML = `<div class="plabel"><span class="dragHandle" title="拖动调整顺序">≡ ${p.label}</span>
       <span>${p.series.filter(sr => seriesVis(p, sr))
         .map(sr => `<span style="color:${sr.color}">— ${sr.name}</span>`).join(" ")}</span></div>`;
     const cv = document.createElement("canvas");
@@ -403,6 +415,7 @@ function buildPanels(){
     div.appendChild(cv);
     wrap.appendChild(div);
     attachPointer(cv);
+    attachDrag(div, p);
   }
 }
 const PADL = 46, PADR = 40, PADT = 14, PADB = 18;
@@ -474,8 +487,16 @@ function drawPanel(cv, p){
   if (p.id === "speed" && cur.vref){
     ctx.setLineDash([6, 4]); ctx.strokeStyle = "#c0392b"; ctx.lineWidth = 1.1;
     ctx.beginPath(); ctx.moveTo(PADL, Y(cur.vref)); ctx.lineTo(PADL + iw, Y(cur.vref)); ctx.stroke();
-    ctx.setLineDash([]); ctx.fillStyle = "#c0392b"; ctx.textAlign = "left";
-    ctx.fillText("Vref " + Math.round(cur.vref), PADL + 4, Y(cur.vref) - 11);
+    ctx.setLineDash([]);
+    const vtxt = "Vref " + Math.round(cur.vref);
+    ctx.font = "bold 10.5px -apple-system, sans-serif";
+    const vtw = ctx.measureText(vtxt).width;
+    const vx = PADL + iw - vtw - 6, vy = Y(cur.vref) + 4;
+    ctx.fillStyle = dark ? "rgba(16,18,22,.85)" : "rgba(255,255,255,.9)";
+    ctx.fillRect(vx - 3, vy - 1, vtw + 6, 14);
+    ctx.fillStyle = "#c0392b"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.fillText(vtxt, vx, vy);
+    ctx.font = "10px -apple-system, sans-serif";
   }
   // events
   for (const e of cur.events){
@@ -603,6 +624,50 @@ function drawPanel(cv, p){
     }
     ctx.font = "10px -apple-system, sans-serif";
   }
+}
+function attachDrag(div, p){
+  const handle = div.querySelector(".dragHandle");
+  handle.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    const wrap = $("panels");
+    const startY = e.clientY;
+    let dy = 0;
+    div.classList.add("dragging");
+    try { handle.setPointerCapture(e.pointerId); } catch(_){}
+    const move = ev => {
+      dy = ev.clientY - startY;
+      div.style.transform = `translateY(${dy}px)`;
+      const rect = div.getBoundingClientRect();
+      const mid = rect.top + rect.height / 2;
+      for (const sib of [...wrap.children]){
+        if (sib === div) continue;
+        const r = sib.getBoundingClientRect();
+        const sibMid = r.top + r.height / 2;
+        if (dy < 0 && mid < sibMid && div.previousElementSibling === sib){
+          wrap.insertBefore(div, sib); break;
+        }
+        if (dy > 0 && mid > sibMid && div.nextElementSibling === sib){
+          wrap.insertBefore(sib, div); break;
+        }
+      }
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      div.classList.remove("dragging");
+      div.style.transform = "";
+      const order = [...wrap.children].map(el => el.dataset.panel);
+      const rest = PANELS.map(x => x.id).filter(id => !order.includes(id));
+      const full = order.concat(rest);
+      PANELS.sort((a, b) => full.indexOf(a.id) - full.indexOf(b.id));
+      try { localStorage.setItem("qarPanelOrder", JSON.stringify(full)); } catch(_){}
+      buildPanels(); drawAll();
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  });
 }
 function drawAll(){
   if (!cur) return;
