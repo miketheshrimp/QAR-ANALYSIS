@@ -12,11 +12,16 @@
     --chip:#eef0f3; --chip-on:#1f6fb2;
   }
   @media (prefers-color-scheme: dark){
-    :root{
+    :root:not([data-theme="light"]){
       --bg:#101216; --card:#1a1d23; --text:#e8eaed; --muted:#9aa3af;
       --border:#2b2f37; --grid:rgba(160,170,185,.22);
       --chip:#262a32; --chip-on:#2f7fc4;
     }
+  }
+  :root[data-theme="dark"]{
+    --bg:#101216; --card:#1a1d23; --text:#e8eaed; --muted:#9aa3af;
+    --border:#2b2f37; --grid:rgba(160,170,185,.22);
+    --chip:#262a32; --chip-on:#2f7fc4;
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;
     -webkit-user-select:none!important; user-select:none!important;
@@ -35,6 +40,9 @@
   header .spacer{flex:1}
   #verBox{display:flex; align-items:center; gap:8px}
   #verTag{color:var(--muted); font-size:12px}
+  #themeBtn{border:1px solid var(--border); background:var(--chip);
+           color:var(--text); border-radius:8px; padding:5px 10px; font-size:15px;
+           cursor:pointer}
   #refreshBtn{border:1px solid var(--border); background:var(--chip);
            color:var(--text); border-radius:8px; padding:5px 12px; font-size:14px;
            cursor:pointer}
@@ -101,6 +109,7 @@
   </div>
   <div class="spacer"></div>
   <div id="verBox"><span id="verTag"></span>
+    <button id="themeBtn" title="白天/夜间模式">🌙</button>
     <button id="refreshBtn">↻ 刷新</button></div>
 </header>
 <main>
@@ -119,12 +128,26 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v2.0";
+const SITE_VERSION = "v2.1";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
-const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-const GRID = dark ? "rgba(160,170,185,.22)" : "rgba(120,130,145,.25)";
-const AXIS = dark ? "#9aa3af" : "#6b7280";
+let dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+try {
+  const savedTheme = localStorage.getItem("qarTheme");
+  if (savedTheme) dark = savedTheme === "dark";
+} catch(_){}
+document.documentElement.dataset.theme = dark ? "dark" : "light";
+let GRID = dark ? "rgba(160,170,185,.22)" : "rgba(120,130,145,.25)";
+let AXIS = dark ? "#9aa3af" : "#6b7280";
+function applyTheme(){
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  GRID = dark ? "rgba(160,170,185,.22)" : "rgba(120,130,145,.25)";
+  AXIS = dark ? "#9aa3af" : "#6b7280";
+  const b = document.getElementById("themeBtn");
+  if (b) b.textContent = dark ? "☀️" : "🌙";
+  try { localStorage.setItem("qarTheme", dark ? "dark" : "light"); } catch(_){}
+  drawAll();
+}
 
 let INDEX = [];
 let cur = null;          // current flight data
@@ -165,7 +188,8 @@ const CATALOG = {
   elevr:["pitch","升降舵","°",2,0], pitch_c:["pitch","俯仰C","°",2,0],
   ctl_cl_fc_a_l:["pitch","杆力A","lb",1,0,{axis:2}],
   ctl_cl_fc_b_l:["pitch","杆力B","lb",1,0,{axis:2}],
-  ivvr:["ivvr","垂直速度","ft/min",0,1,{color:"#6c3483",lw:1.3}],
+  ivvr:["ivvr","垂直速度 IVV","ft/min",0,1,{color:"#6c3483",lw:1.3}],
+  ra_rate:["ivvr","RA下降率","ft/min",0,1,{color:"#e67e22",dash:[6,4],lw:1.5}],
   ivv_c:["ivvr","垂直速度C","ft/min",0,0], ivv_cmd:["ivvr","垂直速度指令","ft/min",0,0],
   ivvsel:["ivvr","选择垂直速度","ft/min",0,0],
   ias:["speed","IAS","kt",0,1,{color:"#b25a1f",lw:1.6}],
@@ -790,6 +814,8 @@ async function route(){
 $("backBtn").onclick = () => { location.hash = ""; };
 $("homeBtn").onclick = () => { location.hash = ""; };
 $("verTag").textContent = "版本 " + SITE_VERSION;
+$("themeBtn").textContent = dark ? "☀️" : "🌙";
+$("themeBtn").onclick = () => { dark = !dark; applyTheme(); };
 $("refreshBtn").onclick = () => {
   // cache-busting reload: always pick up the latest deployed version + data
   location.replace(location.pathname + "?r=" + Date.now());

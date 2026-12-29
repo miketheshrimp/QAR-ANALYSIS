@@ -465,6 +465,24 @@ def analyze(xlsx_path, meta, png_path):
                     _v.append(1.0 if _x in _POS else 0.0)
             _data["series"][_key] = _pack(np.array(_t), np.array(_v), 0)
 
+    # RA descent rate: derivative of radio altitude (Mike 2026-12-29).
+    # IVV comes from barometric pressure change and lags; the RA slope is
+    # the instantaneous physical sink rate over the runway. HEIGHT is 1 Hz
+    # integer feet, so use a least-squares slope over a +-1.5 s window
+    # (4 samples) to tame quantization, output ft/min.
+    if t_h is not None and len(t_h) >= 3:
+        _rate = []
+        for _i in range(len(t_h)):
+            _m = np.abs(t_h - t_h[_i]) <= 1.5
+            _tt, _vv = t_h[_m], v_h[_m]
+            _ok = np.isfinite(_vv)
+            if _ok.sum() >= 2 and _tt[_ok].max() > _tt[_ok].min():
+                _slope = np.polyfit(_tt[_ok], _vv[_ok], 1)[0]
+                _rate.append(_slope * 60.0)
+            else:
+                _rate.append(float("nan"))
+        _data["series"]["ra_rate"] = _pack(t_h, np.array(_rate), 0)
+
     _json_path = png_path.replace("_chart.png", "_data.json")
     if _json_path == png_path:
         _json_path = png_path + ".json"
