@@ -113,7 +113,7 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v1.6";
+const SITE_VERSION = "v1.7";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -532,6 +532,21 @@ function drawPanel(cv, p){
   // crosshair with in-panel value labels
   if (crossT !== null){
     const x = X(crossT);
+    // current RA height pinned at panel top, so lower panels still show it
+    const ra = nearest(cur.series.height, crossT);
+    if (ra !== null){
+      const txt = "RA " + Math.round(ra) + " ft";
+      ctx.font = "bold 12px -apple-system, sans-serif";
+      const tw = ctx.measureText(txt).width;
+      const bx = PADL + iw - tw - 10;
+      ctx.fillStyle = dark ? "rgba(16,18,22,.85)" : "rgba(255,255,255,.9)";
+      ctx.fillRect(bx - 4, 1, tw + 8, 16);
+      ctx.strokeStyle = "#1f6fb2"; ctx.lineWidth = 1;
+      ctx.strokeRect(bx - 4, 1, tw + 8, 16);
+      ctx.fillStyle = "#1f6fb2"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.fillText(txt, bx, 9);
+      ctx.font = "10px -apple-system, sans-serif";
+    }
     ctx.strokeStyle = "#d6336c"; ctx.lineWidth = 1.4; ctx.globalAlpha = 0.9;
     ctx.beginPath(); ctx.moveTo(x, PADT); ctx.lineTo(x, PADT + ih); ctx.stroke();
     ctx.globalAlpha = 1;
