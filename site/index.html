@@ -113,7 +113,7 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v1.5";
+const SITE_VERSION = "v1.6";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -366,6 +366,10 @@ function buildToggles(){
   }
   tg.appendChild(box);
 }
+function panelHeight(p){
+  const n = p.series.filter(sr => seriesVis(p, sr)).length;
+  return Math.min(340, p.h + Math.max(0, n - 2) * 30);
+}
 function buildPanels(){
   const wrap = $("panels");
   wrap.innerHTML = "";
@@ -379,7 +383,7 @@ function buildPanels(){
         .map(sr => `<span style="color:${sr.color}">— ${sr.name}</span>`).join(" ")}</span></div>`;
     const cv = document.createElement("canvas");
     cv.dataset.panel = p.id;
-    cv.style.height = p.h + "px";
+    cv.style.height = panelHeight(p) + "px";
     div.appendChild(cv);
     wrap.appendChild(div);
     attachPointer(cv);
@@ -387,7 +391,7 @@ function buildPanels(){
 }
 const PADL = 46, PADR = 40, PADT = 14, PADB = 18;
 function drawPanel(cv, p){
-  const W = cv.clientWidth, H = p.h;
+  const W = cv.clientWidth, H = panelHeight(p);
   cv.width = W * DPR; cv.height = H * DPR;
   const ctx = cv.getContext("2d");
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
