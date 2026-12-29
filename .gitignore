@@ -1,0 +1,6 @@
+output/
+logs/
+state.json
+captcha-tmp.png
+__pycache__/
+*.xlsx

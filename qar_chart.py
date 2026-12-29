@@ -1,0 +1,318 @@
+# -*- coding: utf-8 -*-
+"""QAR landing analysis: RA 200 ft -> reverser deploy. Chart + summary.
+
+Reads a QAR export xlsx (FINAL APP + FLARE,LANDING), renders the standard
+multi-panel chart and returns a summary dict. File Time column is UTC;
+chart axis shows Beijing time (UTC+8).
+"""
+import os
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _f in ("NotoSansCJKsc-Regular.otf", "NotoSansCJKsc-Bold.otf"):
+    _p = os.path.join(_HERE, "fonts", _f)
+    if os.path.exists(_p):
+        fm.fontManager.addfont(_p)
+_available = {f.name for f in fm.fontManager.ttflist}
+for _name in ("Noto Sans CJK SC", "Microsoft YaHei", "SimHei"):
+    if _name in _available:
+        plt.rcParams["font.family"] = _name
+        break
+plt.rcParams["axes.unicode_minus"] = False
+
+
+def _subcols(df, base):
+    cols = [base] + [f"{base}.{i}" for i in range(1, 16)
+                     if f"{base}.{i}" in df.columns]
+    return [c for c in cols if c in df.columns]
+
+
+def _series(df, base, r0, r1, t0):
+    """Return (t_seconds_from_t0, values) at the channel's native rate."""
+    cols = _subcols(df, base)
+    if not cols:
+        return None, None
+    n = len(cols)
+    t, v = [], []
+    for i in range(r0, r1 + 1):
+        vals = df.loc[i, cols].to_numpy(dtype=float)
+        for k, x in enumerate(vals):
+            t.append((i - r0) + k / n)
+            v.append(x)
+    return np.array(t), np.array(v)
+
+
+def _wow_series(df, base, r0, r1):
+    cols = _subcols(df, base)
+    if not cols:
+        return None, None
+    n = len(cols)
+    t, v = [], []
+    for i in range(r0, r1 + 1):
+        vals = df.loc[i, cols].astype(str).to_numpy()
+        for k, x in enumerate(vals):
+            t.append((i - r0) + k / n)
+            v.append(1.0 if x == "GROUND" else 0.0)
+    return np.array(t), np.array(v)
+
+
+def _first_time(t, v, pred):
+    for ti, vi in zip(t, v):
+        if pred(vi):
+            return float(ti)
+    return None
+
+
+def analyze(xlsx_path, meta, png_path):
+    """meta: dict with flightNo, segment, acno, flightDateUtc.
+    Returns summary dict."""
+    df = pd.read_excel(xlsx_path, sheet_name="QAR参数信息", header=0)
+    times = df["Time"].astype(str).to_numpy()
+    height = df["HEIGHT"].to_numpy(dtype=float)
+
+    # window: first HEIGHT<=200 -> reverser + 4 s (or touchdown + 10 s)
+    r_start = next((i for i in range(len(df)) if height[i] <= 200), 0)
+    r_td = next((i for i in range(max(1, r_start), len(df))
+                 if height[i] <= 0 and height[i - 1] > 0), len(df) - 1)
+    trdp = df["ENG1TRDP"].astype(str).to_numpy() if "ENG1TRDP" in df else np.array([])
+    r_rev = next((i for i in range(max(0, r_td - 2), len(df))
+                  if trdp[i] == "TRUE"), None) if len(trdp) else None
+    r_end = min(len(df) - 1, (r_rev + 4) if r_rev is not None else r_td + 10)
+    t0_str = times[r_start]
+    h0, m0, s0 = (int(x) for x in t0_str.split(":"))
+    base_sec = h0 * 3600 + m0 * 60 + s0  # UTC seconds of window start
+
+    def T(row, frac=0.0):
+        return (row - r_start) + frac
+
+    # channels
+    t_h, v_h = _series(df, "HEIGHT", r_start, r_end, base_sec)
+    t_g, v_g = _series(df, "ACCVERT", r_start, r_end, base_sec)
+    t_pi, v_pi = _series(df, "PITCH", r_start, r_end, base_sec)
+    # vertical speed: IVVR is all-NaN in some exports; fall back to IVV_C
+    iv_base = "IVVR"
+    if "IVVR" not in df.columns or df["IVVR"].notna().sum() == 0:
+        iv_base = "IVV_C" if "IVV_C" in df.columns else "IVVR"
+    t_iv, v_iv = _series(df, iv_base, r_start, r_end, base_sec)
+    t_ias, v_ias = _series(df, "IAS", r_start, r_end, base_sec)
+    t_gs, v_gs = _series(df, "GS_C", r_start, r_end, base_sec)
+    t_wl, v_wl = _wow_series(df, "GEARWOWL", r_start, r_end)
+    t_wr, v_wr = _wow_series(df, "GEARWOWR", r_start, r_end)
+    t_wn, v_wn = _wow_series(df, "GEARWOWN", r_start, r_end)
+    t_sp, v_sp = _series(df, "SPDBRKANGLE", r_start, r_end, base_sec)
+    t_t1, v_t1 = _series(df, "ENG1TLA", r_start, r_end, base_sec)
+    _, v_t2 = _series(df, "ENG2TLA", r_start, r_end, base_sec)
+    v_tla = (v_t1 + v_t2) / 2 if v_t1 is not None and v_t2 is not None else v_t1
+    t_n1, v_n1 = _series(df, "ENG1N1", r_start, r_end, base_sec)
+
+    vref = None
+    if "VREF" in df.columns:
+        vv = df["VREF"].iloc[r_start:r_td + 1]
+        vv = vv[vv > 0]
+        if len(vv):
+            vref = float(vv.iloc[-1])
+
+    # events (seconds from window start)
+    t_50 = _first_time(t_h, v_h, lambda x: x <= 50)
+    t_wow_main = None
+    for t_w, v_w in ((t_wl, v_wl), (t_wr, v_wr)):
+        if t_w is not None:
+            tt = _first_time(t_w, v_w, lambda x: x >= 1)
+            if tt is not None and (t_wow_main is None or tt < t_wow_main):
+                t_wow_main = tt
+    t_wow_nose = _first_time(t_wn, v_wn, lambda x: x >= 1) if t_wn is not None else None
+    t_sp_full = _first_time(t_sp, v_sp, lambda x: x >= 40) if t_sp is not None else None
+    t_sp_start = _first_time(t_sp, v_sp, lambda x: x >= 10) if t_sp is not None else None
+    t_rev = T(r_rev) if r_rev is not None else None
+    t_td = T(r_td)
+
+    def at(t_arr, v_arr, tt):
+        if t_arr is None or tt is None:
+            return None
+        i = int(np.argmin(np.abs(t_arr - tt)))
+        return float(v_arr[i])
+
+    ias_td = at(t_ias, v_ias, t_wow_main if t_wow_main is not None else t_td)
+    summary = {
+        "flightNo": meta.get("flightNo"),
+        "segment": meta.get("segment"),
+        "acno": meta.get("acno"),
+        "flightDateUtc": meta.get("flightDateUtc"),
+        "toffTimeUtc": meta.get("toffTimeUtc"),
+        "tdwnTimeUtc": meta.get("tdwnTimeUtc"),
+        "vref": vref,
+        "flap": float(df["FLAP_LEVER_C"].iloc[r_td]) if "FLAP_LEVER_C" in df else None,
+        "gw_lb": float(df["GW"].iloc[r_td]) if "GW" in df else None,
+        "ias_200ft": at(t_ias, v_ias, 0),
+        "ias_50ft": at(t_ias, v_ias, t_50),
+        "ias_touchdown": ias_td,
+        "ias_minus_vref": (ias_td - vref) if (ias_td is not None and vref) else None,
+        "gs_touchdown": at(t_gs, v_gs, t_wow_main if t_wow_main is not None else t_td),
+        "sink_touchdown_fpm": at(t_iv, v_iv, t_td),
+        "pitch_touchdown": at(t_pi, v_pi, t_wow_main if t_wow_main is not None else t_td),
+        "flare_50ft_to_td_s": (t_td - t_50) if t_50 is not None else None,
+        "spoiler_delay_s": (t_sp_start - t_wow_main)
+            if (t_sp_start is not None and t_wow_main is not None) else None,
+        "reverser_after_td_s": (t_rev - t_td) if t_rev is not None else None,
+        "wind_200ft": [float(df["WINDDIRR"].iloc[r_start]),
+                       float(df["WINDSPDR"].iloc[r_start])]
+            if "WINDDIRR" in df else None,
+        "wind_td": [float(df["WINDDIRR"].iloc[r_td]),
+                    float(df["WINDSPDR"].iloc[r_td])]
+            if "WINDDIRR" in df else None,
+    }
+    if v_g is not None:
+        _m = (t_g >= t_td - 2) & (t_g <= t_td + 6)
+        i_pk = int(np.nanargmax(np.where(_m, v_g, np.nan)))
+        summary["peak_g"] = float(v_g[i_pk])
+        summary["peak_g_after_spoiler_full_s"] = \
+            float(t_g[i_pk] - t_sp_full) if t_sp_full is not None else None
+        summary["peak_g_after_first_wow_s"] = \
+            float(t_g[i_pk] - t_wow_main) if t_wow_main is not None else None
+
+    # ---- chart ----
+    panels = []
+    panels.append(("height", 1.0))
+    if v_g is not None:
+        panels.append(("g", 1.0))
+    if v_pi is not None:
+        panels.append(("pitch", 1.0))
+    if v_iv is not None:
+        panels.append(("ivvr", 1.0))
+    panels.append(("speed", 1.0))
+    panels.append(("wow", 0.7))
+    panels.append(("spoiler", 1.2))
+    fig, axs = plt.subplots(len(panels), 1, figsize=(13, 2.35 * len(panels) + 1.5),
+                            sharex=True,
+                            gridspec_kw={"hspace": 0.12,
+                                         "height_ratios": [p[1] for p in panels]})
+    if len(panels) == 1:
+        axs = [axs]
+    ax = {name: axs[i] for i, (name, _) in enumerate(panels)}
+    title = (f"{meta.get('flightNo','')} / {meta.get('acno','')} — 落地过程 "
+             f"{meta.get('flightDateUtc','')} {meta.get('segment','')}"
+             f"（无线电高度200英尺 → 反推打开；时间北京时间，文件时间为UTC）")
+    fig.suptitle(title, fontsize=13, fontweight="bold", y=0.99)
+
+    a = ax["height"]
+    a.plot(t_h, v_h, color="#1f6fb2", lw=1.6)
+    a.set_ylabel("高度 (英尺)", fontsize=11)
+    a.set_ylim(-8, 215)
+    a.grid(True, alpha=0.3)
+
+    if "g" in ax:
+        a = ax["g"]
+        a.plot(t_g, v_g, color="#2e7d32", lw=0.9)
+        a.axhline(1.0, color="gray", ls=":", lw=1)
+        _m = (t_g >= t_td - 2) & (t_g <= t_td + 6)
+        i_pk = int(np.nanargmax(np.where(_m, v_g, np.nan)))
+        a.plot([t_g[i_pk]], [v_g[i_pk]], marker="o", ms=10, mfc="none",
+               mec="#c0392b", mew=2.2)
+        a.annotate(f"峰值 {v_g[i_pk]:.2f}g", xy=(t_g[i_pk], v_g[i_pk]),
+                   xytext=(t_g[i_pk] + 1.2, v_g[i_pk] + 0.06), fontsize=10,
+                   color="#c0392b", fontweight="bold",
+                   arrowprops=dict(arrowstyle="->", color="#c0392b", lw=1.4))
+        a.set_ylabel("垂直过载 (g)", fontsize=11)
+        a.set_ylim(min(0.4, np.nanmin(v_g) - 0.1), max(1.7, v_g[i_pk] + 0.25))
+        a.grid(True, alpha=0.3)
+
+    if "pitch" in ax:
+        a = ax["pitch"]
+        a.plot(t_pi, v_pi, color="#b25a1f", lw=1.2)
+        a.axhline(0, color="gray", ls=":", lw=1)
+        a.set_ylabel("俯仰姿态 (度)", fontsize=11)
+        a.set_ylim(-1.5, max(6, np.nanmax(v_pi) + 1))
+        a.grid(True, alpha=0.3)
+
+    if "ivvr" in ax:
+        a = ax["ivvr"]
+        a.plot(t_iv, v_iv, color="#6c3483", lw=1.2, marker=".", ms=3)
+        a.axhline(0, color="gray", ls=":", lw=1)
+        lo = min(-900, np.nanmin(v_iv) - 60)
+        a.set_ylim(120, lo)  # inverted: descent at top (Mike's preference)
+        a.set_ylabel("垂直速度 (ft/min)", fontsize=11)
+        a.grid(True, alpha=0.3)
+
+    a = ax["speed"]
+    a.plot(t_ias, v_ias, color="#b25a1f", lw=1.4, label="IAS")
+    if t_gs is not None:
+        a.plot(t_gs, v_gs, color="#888888", lw=1.2, label="GS")
+    if vref:
+        a.axhline(vref, color="red", ls="--", lw=1.2, alpha=0.8)
+        a.text(0.3, vref + 1.5, f"Vref {vref:.0f}", color="red", fontsize=10)
+    if ias_td is not None:
+        tt = t_wow_main if t_wow_main is not None else t_td
+        a.plot([tt], [ias_td], marker="o", ms=9, mfc="none", mec="#c0392b", mew=2)
+        lbl = f"接地 {ias_td:.0f} kt"
+        if vref:
+            lbl += f"（Vref{ias_td - vref:+.0f}）"
+        a.annotate(lbl, xy=(tt, ias_td), xytext=(tt + 1.0, ias_td - 9),
+                   fontsize=10, color="#c0392b", fontweight="bold",
+                   arrowprops=dict(arrowstyle="->", color="#c0392b", lw=1.4))
+    a.set_ylabel("速度 (kt)", fontsize=11)
+    a.grid(True, alpha=0.3)
+    a.legend(loc="upper right", fontsize=9, framealpha=0.9)
+
+    a = ax["wow"]
+    if t_wl is not None:
+        a.step(t_wl, v_wl, where="post", color="#c0392b", lw=2.0, label="左主轮")
+    if t_wr is not None:
+        a.step(t_wr, v_wr, where="post", color="#2980b9", lw=1.6, label="右主轮")
+    if t_wn is not None:
+        a.step(t_wn, v_wn, where="post", color="#27ae60", lw=1.6, label="前轮")
+    a.set_yticks([0, 1])
+    a.set_yticklabels(["AIR", "GROUND"])
+    a.set_ylim(-0.35, 1.5)
+    a.grid(True, alpha=0.3)
+    a.set_ylabel("空地逻辑", fontsize=11)
+    a.legend(loc="upper left", fontsize=9, framealpha=0.9)
+
+    a = ax["spoiler"]
+    if t_sp is not None:
+        a.plot(t_sp, v_sp, color="#16a085", lw=1.8)
+    a2 = a.twinx()
+    if v_tla is not None:
+        a2.plot(t_t1, v_tla, color="#8e44ad", lw=1.4)
+        a2.axhline(36.0, color="#8e44ad", ls=":", lw=1.2, alpha=0.7)
+        a2.text(0.3, 37.5, "慢车位（自动扰流板逻辑认可）", color="#8e44ad",
+                fontsize=9, ha="left")
+    if t_n1 is not None:
+        a2.plot(t_n1, v_n1, color="#e67e22", lw=1.2, ls="--")
+    a.set_ylabel("扰流板 (度)", fontsize=11, color="#16a085")
+    a2.set_ylabel("油门杆 (度) / N1 (%)", fontsize=11, color="#8e44ad")
+    a.set_ylim(0, 50)
+    a2.set_ylim(20, 62)
+    a.grid(True, alpha=0.3)
+
+    events = [(0.0, "200英尺", "#888888")]
+    if t_50 is not None:
+        events.append((t_50, "50英尺", "#888888"))
+    if t_wow_main is not None:
+        events.append((t_wow_main, "主轮接通", "#c0392b"))
+    if t_sp_full is not None:
+        events.append((t_sp_full, "减速板放满", "#e67e22"))
+    if t_wow_nose is not None:
+        events.append((t_wow_nose, "前轮接通", "#2980b9"))
+    if t_rev is not None:
+        events.append((t_rev, "反推打开", "#2c3e50"))
+    for a_ in axs:
+        for te, _lbl, color in events:
+            a_.axvline(te, color=color, ls="--", lw=1, alpha=0.55)
+
+    def fmt(x, pos):
+        tot = int(round(base_sec + 8 * 3600 + x)) % 86400
+        return f"{tot // 3600:02d}:{tot // 60 % 60:02d}:{tot % 60:02d}"
+
+    axs[-1].set_xlim(0, r_end - r_start)
+    axs[-1].set_xlabel("时间（北京时间）", fontsize=11)
+    axs[-1].xaxis.set_major_formatter(plt.FuncFormatter(fmt))
+    for a_ in axs:
+        a_.tick_params(labelsize=9)
+    fig.savefig(png_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return summary
