@@ -82,6 +82,8 @@
              border-radius:12px; padding:8px 10px; background:var(--card)}
   .swHead{font-size:12px; color:var(--muted); margin:6px 0 4px}
   .swRow{display:flex; flex-wrap:wrap; gap:6px}
+  #monthTabs{display:flex; flex-wrap:wrap; gap:6px; margin:2px 0 12px}
+  #monthTabs .chip{font-size:14px; padding:6px 14px}
   #hint{color:var(--muted); font-size:12.5px; text-align:center; margin:4px 0 10px}
   #err{color:#c0392b; padding:20px; text-align:center}
 </style>
@@ -113,7 +115,7 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v1.7";
+const SITE_VERSION = "v1.8";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -257,6 +259,7 @@ async function loadIndex(){
   INDEX = await r.json();
   INDEX.sort((a,b) => (b.date + b.flight).localeCompare(a.date + a.flight));
 }
+let selectedMonth = null;   // null = latest month (first open)
 function showList(){
   $("chartView").style.display = "none";
   $("readout").style.display = "none";
@@ -266,7 +269,18 @@ function showList(){
   const lv = $("listView");
   lv.style.display = "";
   if (!INDEX.length){ lv.innerHTML = '<div id="err">暂无数据</div>'; return; }
-  lv.innerHTML = INDEX.map(f => {
+  const months = [...new Set(INDEX.map(f => (f.date || "").slice(0, 7)))]
+    .filter(Boolean).sort().reverse();
+  if (!selectedMonth || !months.includes(selectedMonth))
+    selectedMonth = months[0];
+  const tabs = months.map(m => {
+    const [y, mo] = m.split("-");
+    const n = INDEX.filter(f => (f.date || "").startsWith(m)).length;
+    return `<button class="chip${m === selectedMonth ? " on" : ""}"
+      data-month="${m}">${y}年${Number(mo)}月 (${n})</button>`;
+  }).join("");
+  const flights = INDEX.filter(f => (f.date || "").startsWith(selectedMonth));
+  lv.innerHTML = `<div id="monthTabs">${tabs}</div>` + flights.map(f => {
     const s = f.summary || {};
     return `<button class="flight" data-file="${esc(f.file)}">
       <div class="top"><span class="no">${esc(f.flight)} ${esc(f.segment)}</span>
@@ -276,6 +290,8 @@ function showList(){
       · 峰值 <b>${num(s.peak_g,2)}g</b> · 俯仰 ${num(s.true_td_pitch,1)}°
       · 下降率 ${num(s.true_td_sink_fpm,0)} ft/min</div></button>`;
   }).join("");
+  lv.querySelectorAll("#monthTabs .chip").forEach(b =>
+    b.onclick = () => { selectedMonth = b.dataset.month; showList(); });
   lv.querySelectorAll(".flight").forEach(b =>
     b.onclick = () => { location.hash = "#/" + b.dataset.file; });
 }
