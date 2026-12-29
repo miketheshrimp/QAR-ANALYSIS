@@ -393,7 +393,9 @@ function drawPanel(cv, p){
       wow_n:v=>v>=1?"GROUND":"AIR", spoiler:v=>v.toFixed(1)+"°",
       tla:v=>v.toFixed(1)+"°", n1:v=>v.toFixed(1)+"%"};
     ctx.font = "bold 11.5px -apple-system, sans-serif";
-    let ly = PADT + 8;
+    // labels ordered by their line's vertical position at the crosshair,
+    // re-sorted on every move; each label sits near its dot, collisions pushed apart
+    const labels = [];
     for (const sr of p.series){
       if (!isVis(p.id + ":" + sr.key)) continue;
       const s = cur.series[sr.key];
@@ -401,19 +403,29 @@ function drawPanel(cv, p){
       const v = nearest(s, crossT);
       if (v === null) continue;
       const YY = sr.axis === 2 ? Y2 : Y;
+      const dy = YY(v);
       ctx.fillStyle = sr.color;
-      ctx.beginPath(); ctx.arc(x, YY(v), 3.5, 0, 2 * Math.PI); ctx.fill();
-      const txt = sr.name + " " + (FMT[sr.key] ? FMT[sr.key](v) : v);
-      const tw = ctx.measureText(txt).width;
+      ctx.beginPath(); ctx.arc(x, dy, 3.5, 0, 2 * Math.PI); ctx.fill();
+      labels.push({sr, dy, txt: sr.name + " " + (FMT[sr.key] ? FMT[sr.key](v) : v)});
+    }
+    labels.sort((a, b) => a.dy - b.dy);
+    let prevY = -Infinity;
+    for (const lb of labels){
+      lb.ly = Math.max(lb.dy, prevY + 17, PADT + 8);
+      prevY = lb.ly;
+    }
+    const overflow = labels.length ? labels[labels.length - 1].ly - (PADT + ih - 8) : 0;
+    if (overflow > 0) for (const lb of labels) lb.ly -= overflow;
+    for (const lb of labels){
+      const tw = ctx.measureText(lb.txt).width;
       const flip = x + 10 + tw > PADL + iw;
       const tx = flip ? x - 10 - tw : x + 10;
       ctx.fillStyle = dark ? "rgba(16,18,22,.85)" : "rgba(255,255,255,.9)";
-      ctx.fillRect(tx - 3, ly - 8, tw + 6, 15);
-      ctx.strokeStyle = sr.color; ctx.lineWidth = 1;
-      ctx.strokeRect(tx - 3, ly - 8, tw + 6, 15);
-      ctx.fillStyle = sr.color; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-      ctx.fillText(txt, tx, ly);
-      ly += 17;
+      ctx.fillRect(tx - 3, lb.ly - 8, tw + 6, 15);
+      ctx.strokeStyle = lb.sr.color; ctx.lineWidth = 1;
+      ctx.strokeRect(tx - 3, lb.ly - 8, tw + 6, 15);
+      ctx.fillStyle = lb.sr.color; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.fillText(lb.txt, tx, lb.ly);
     }
     ctx.font = "10px -apple-system, sans-serif";
   }
