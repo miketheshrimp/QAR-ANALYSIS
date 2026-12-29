@@ -5,6 +5,8 @@ Reads a QAR export xlsx (FINAL APP + FLARE,LANDING), renders the standard
 multi-panel chart and returns a summary dict. File Time column is UTC;
 chart axis shows Beijing time (UTC+8).
 """
+import json
+import math
 import os
 import numpy as np
 import pandas as pd
@@ -181,9 +183,11 @@ def analyze(xlsx_path, meta, png_path):
         summary["true_td_height_ft"] = at(t_h, v_h, t_sp_first)
         summary["true_td_before_wow_s"] = \
             float(t_wow_main - t_sp_first) if t_wow_main is not None else None
+    peak_t = peak_v = None
     if v_g is not None:
         _m = (t_g >= t_td - 2) & (t_g <= t_td + 6)
         i_pk = int(np.nanargmax(np.where(_m, v_g, np.nan)))
+        peak_t, peak_v = float(t_g[i_pk]), float(v_g[i_pk])
         summary["peak_g"] = float(v_g[i_pk])
         summary["peak_g_after_spoiler_full_s"] = \
             float(t_g[i_pk] - t_sp_full) if t_sp_full is not None else None
@@ -372,4 +376,59 @@ def analyze(xlsx_path, meta, png_path):
         a_.tick_params(labelsize=9)
     fig.savefig(png_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
+
+    # ---- web data JSON (qar.228311.xyz) ----
+    def _pack(t_arr, v_arr, nd=2):
+        if t_arr is None or v_arr is None:
+            return None
+        return {
+            "t": [round(float(x), 3) for x in t_arr],
+            "v": [None if (x is None or (isinstance(x, float) and math.isnan(x)))
+                  else round(float(x), nd) for x in v_arr],
+        }
+
+    _events = [{"t": 0.0, "label": "200英尺", "color": "#888888", "kind": "event"}]
+    for _t, _lbl, _c in ((t_50, "50英尺", "#888888"),
+                         (t_wow_main, "主轮接通", "#c0392b"),
+                         (t_sp_full, "减速板放满", "#e67e22"),
+                         (t_wow_nose, "前轮接通", "#2980b9"),
+                         (t_rev, "反推打开", "#2c3e50")):
+        if _t is not None:
+            _events.append({"t": round(float(_t), 3), "label": _lbl,
+                            "color": _c, "kind": "event"})
+    if t_sp_first is not None:
+        _events.append({"t": round(float(t_sp_first), 3),
+                        "label": "真正接地（减速板首展）",
+                        "color": "#d6336c", "kind": "true_td"})
+    _events.sort(key=lambda e: e["t"])
+
+    _data = {
+        "summary": summary,
+        "base_beijing_sec": base_sec + 8 * 3600,
+        "duration_s": float(r_end - r_start),
+        "vref": vref,
+        "peak_g": ({"t": round(peak_t, 3), "v": round(peak_v, 3)}
+                   if peak_t is not None else None),
+        "events": _events,
+        "series": {
+            "height": _pack(t_h, v_h, 1),
+            "g": _pack(t_g, v_g, 3),
+            "pitch": _pack(t_pi, v_pi, 2),
+            "ivvr": _pack(t_iv, v_iv, 0),
+            "ias": _pack(t_ias, v_ias, 1),
+            "gs": _pack(t_gs, v_gs, 1),
+            "wow_l": _pack(t_wl, v_wl, 0),
+            "wow_r": _pack(t_wr, v_wr, 0),
+            "wow_n": _pack(t_wn, v_wn, 0),
+            "spoiler": _pack(t_sp, v_sp, 1),
+            "tla": _pack(t_t1, v_tla, 1),
+            "n1": _pack(t_n1, v_n1, 1),
+        },
+    }
+    _json_path = png_path.replace("_chart.png", "_data.json")
+    if _json_path == png_path:
+        _json_path = png_path + ".json"
+    with open(_json_path, "w", encoding="utf-8") as _f:
+        json.dump(_data, _f, ensure_ascii=False, separators=(",", ":"))
+    summary["data"] = os.path.basename(_json_path)
     return summary

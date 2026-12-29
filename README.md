@@ -53,3 +53,15 @@ python qar_daily.py --date 2026-12-28  # single UTC date, no date filter
 
 Requires: Python 3, playwright, pandas, matplotlib, openpyxl, pillow,
 Microsoft Edge, and the local OCR service.
+
+## Web viewer (qar.228311.xyz)
+
+`qar_chart.analyze()` also writes a per-flight `*_data.json` (series,
+events, summary) next to the PNG. After the daily run, the Mac script
+builds an upload set with `qar-build-index.py` (flat `*_data.json` +
+`index.json`) and rsyncs it to the VPS with a restricted rrsync
+write-only key. `site/index.html` is a single static page (no build
+step): flight list, stacked canvas panels mirroring the PNG chart,
+per-panel/per-series toggle switches, and a long-press crosshair that
+shows all values at that instant. The site sits behind a UUID path
+(kept only in the live nginx config); no login.
