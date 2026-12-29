@@ -128,6 +128,9 @@ def analyze(xlsx_path, meta, png_path):
     t_wow_nose = _first_time(t_wn, v_wn, lambda x: x >= 1) if t_wn is not None else None
     t_sp_full = _first_time(t_sp, v_sp, lambda x: x >= 40) if t_sp is not None else None
     t_sp_start = _first_time(t_sp, v_sp, lambda x: x >= 10) if t_sp is not None else None
+    # first spoiler deployment = true touchdown moment (Mike 2026-12-29):
+    # armed baseline is ~1.7 deg, so >=5 deg is unambiguously deploying
+    t_sp_first = _first_time(t_sp, v_sp, lambda x: x >= 5) if t_sp is not None else None
     t_rev = T(r_rev) if r_rev is not None else None
     t_td = T(r_td)
 
@@ -166,6 +169,18 @@ def analyze(xlsx_path, meta, png_path):
                     float(df["WINDSPDR"].iloc[r_td])]
             if "WINDDIRR" in df else None,
     }
+    if t_sp_first is not None:
+        _tot = int(round(base_sec + 8 * 3600 + t_sp_first)) % 86400
+        summary["true_td_time_beijing"] = \
+            f"{_tot // 3600:02d}:{_tot // 60 % 60:02d}:{_tot % 60:02d}"
+        summary["true_td_g"] = at(t_g, v_g, t_sp_first)
+        summary["true_td_ias"] = at(t_ias, v_ias, t_sp_first)
+        summary["true_td_gs"] = at(t_gs, v_gs, t_sp_first)
+        summary["true_td_pitch"] = at(t_pi, v_pi, t_sp_first)
+        summary["true_td_sink_fpm"] = at(t_iv, v_iv, t_sp_first)
+        summary["true_td_height_ft"] = at(t_h, v_h, t_sp_first)
+        summary["true_td_before_wow_s"] = \
+            float(t_wow_main - t_sp_first) if t_wow_main is not None else None
     if v_g is not None:
         _m = (t_g >= t_td - 2) & (t_g <= t_td + 6)
         i_pk = int(np.nanargmax(np.where(_m, v_g, np.nan)))
@@ -303,6 +318,48 @@ def analyze(xlsx_path, meta, png_path):
     for a_ in axs:
         for te, _lbl, color in events:
             a_.axvline(te, color=color, ls="--", lw=1, alpha=0.55)
+
+    # true touchdown: first spoiler deployment, with all data at that instant
+    if t_sp_first is not None:
+        for a_ in axs:
+            a_.axvline(t_sp_first, color="#d6336c", ls="-", lw=1.6, alpha=0.85)
+        _tot = int(round(base_sec + 8 * 3600 + t_sp_first)) % 86400
+        _ts = f"{_tot // 3600:02d}:{_tot // 60 % 60:02d}:{_tot % 60:02d}"
+        def _wow(t_w, v_w):
+            v = at(t_w, v_w, t_sp_first)
+            return "GROUND" if v is not None and v >= 1 else "AIR"
+        _ias = at(t_ias, v_ias, t_sp_first)
+        _lines = [f"真正接地（减速板首展）{_ts}"]
+        _g = at(t_g, v_g, t_sp_first)
+        if _g is not None:
+            _lines.append(f"垂直过载 {_g:.2f}g")
+        if _ias is not None:
+            _s = f"IAS {_ias:.0f} kt"
+            if vref:
+                _s += f"（Vref{_ias - vref:+.0f}）"
+            _gs = at(t_gs, v_gs, t_sp_first)
+            if _gs is not None:
+                _s += f"  GS {_gs:.0f} kt"
+            _lines.append(_s)
+        _pi = at(t_pi, v_pi, t_sp_first)
+        _iv = at(t_iv, v_iv, t_sp_first)
+        if _pi is not None and _iv is not None:
+            _lines.append(f"俯仰 {_pi:.2f}°  下降率 {_iv:.0f} ft/min")
+        _h = at(t_h, v_h, t_sp_first)
+        _sp = at(t_sp, v_sp, t_sp_first)
+        if _h is not None and _sp is not None:
+            _lines.append(f"高度 {_h:.0f} ft  减速板 {_sp:.1f}°")
+        _tla = at(t_t1, v_tla, t_sp_first)
+        _n1 = at(t_n1, v_n1, t_sp_first)
+        if _tla is not None and _n1 is not None:
+            _lines.append(f"油门杆 {_tla:.1f}°  N1 {_n1:.1f}%")
+        _lines.append(f"WOW 左{_wow(t_wl, v_wl)} 右{_wow(t_wr, v_wr)} "
+                      f"前{_wow(t_wn, v_wn)}")
+        ax["height"].text(
+            0.99, 0.97, "\n".join(_lines), transform=ax["height"].transAxes,
+            ha="right", va="top", fontsize=9.5, color="#d6336c",
+            bbox=dict(boxstyle="round,pad=0.4", fc="white", ec="#d6336c",
+                      alpha=0.92))
 
     def fmt(x, pos):
         tot = int(round(base_sec + 8 * 3600 + x)) % 86400
