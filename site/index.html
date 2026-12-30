@@ -128,7 +128,7 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v2.1";
+const SITE_VERSION = "v2.2";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 let dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -508,6 +508,15 @@ function drawPanel(cv, p){
     ctx.fillText("慢车位 36°", PADL + 4, Y2(p.hline2) - 11);
   }
   ctx.setLineDash([]);
+  if (p.id === "ivvr" && -1000 >= y0 && -1000 <= y1){
+    ctx.setLineDash([6, 4]); ctx.strokeStyle = "#c0392b"; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(PADL, Y(-1000)); ctx.lineTo(PADL + iw, Y(-1000)); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#c0392b"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    ctx.font = "bold 10.5px -apple-system, sans-serif";
+    ctx.fillText("1000 ft/min", PADL + 4, Y(-1000) - 2);
+    ctx.font = "10px -apple-system, sans-serif";
+  }
   if (p.id === "speed" && cur.vref){
     ctx.setLineDash([6, 4]); ctx.strokeStyle = "#c0392b"; ctx.lineWidth = 1.1;
     ctx.beginPath(); ctx.moveTo(PADL, Y(cur.vref)); ctx.lineTo(PADL + iw, Y(cur.vref)); ctx.stroke();
@@ -579,6 +588,25 @@ function drawPanel(cv, p){
       ctx._py = y;
     }
     ctx.stroke(); ctx.setLineDash([]);
+    if (p.id === "ivvr" && (sr.key === "ivvr" || sr.key === "ra_rate")){
+      ctx.strokeStyle = "#c0392b"; ctx.lineWidth = sr.lw + 0.7;
+      ctx.beginPath();
+      let pen2 = false;
+      for (let i = 1; i < s.t.length; i++){
+        const v0 = s.v[i-1], v1 = s.v[i];
+        if (v0 === null || v1 === null){ pen2 = false; continue; }
+        if (v0 >= -1000 && v1 >= -1000){ pen2 = false; continue; }
+        let ta = s.t[i-1], va = v0, tb = s.t[i], vb = v1;
+        if (va >= -1000){ const f = (-1000 - va) / (vb - va);
+          ta = ta + f * (tb - ta); va = -1000; pen2 = false; }
+        if (vb >= -1000){ const f = (-1000 - va) / (vb - va);
+          tb = ta + f * (tb - ta); vb = -1000; }
+        if (!pen2){ ctx.moveTo(X(ta), Y(va)); pen2 = true; }
+        ctx.lineTo(X(tb), Y(vb));
+        if (v1 >= -1000) pen2 = false;
+      }
+      ctx.stroke();
+    }
   }
   // peak marker
   if (p.id === "g" && cur.peak_g){

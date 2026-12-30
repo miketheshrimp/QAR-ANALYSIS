@@ -120,7 +120,27 @@ def analyze(xlsx_path, meta, png_path):
             vref = float(vv.iloc[-1])
 
     # events (seconds from window start)
-    t_50 = _first_time(t_h, v_h, lambda x: x <= 50)
+    # 50 ft crossing interpolated between 1 Hz HEIGHT samples (Gemini-reviewed
+    # 2026-12-30): first-sample<=50 put the line where RA already read 41 ft
+    def _cross_time(t_arr, v_arr, level):
+        if t_arr is None:
+            return None
+        for i in range(len(t_arr)):
+            if not np.isfinite(v_arr[i]) or v_arr[i] > level:
+                continue
+            if i == 0:
+                return float(t_arr[0])
+            # walk back over NaNs to the last sample above the level
+            j = i - 1
+            while j >= 0 and not np.isfinite(v_arr[j]):
+                j -= 1
+            if j < 0 or v_arr[j] <= level or v_arr[j] == v_arr[i]:
+                return float(t_arr[i])
+            frac = (v_arr[j] - level) / (v_arr[j] - v_arr[i])
+            return float(t_arr[j] + frac * (t_arr[i] - t_arr[j]))
+        return None
+
+    t_50 = _cross_time(t_h, v_h, 50)
     t_wow_main = None
     for t_w, v_w in ((t_wl, v_wl), (t_wr, v_wr)):
         if t_w is not None:
@@ -142,6 +162,14 @@ def analyze(xlsx_path, meta, png_path):
         i = int(np.argmin(np.abs(t_arr - tt)))
         return float(v_arr[i])
 
+    def at_interp(t_arr, v_arr, tt):
+        if t_arr is None or tt is None:
+            return None
+        ok = np.isfinite(v_arr)
+        if ok.sum() < 2:
+            return at(t_arr, v_arr, tt)
+        return float(np.interp(tt, t_arr[ok], v_arr[ok]))
+
     ias_td = at(t_ias, v_ias, t_wow_main if t_wow_main is not None else t_td)
     summary = {
         "flightNo": meta.get("flightNo"),
@@ -154,7 +182,7 @@ def analyze(xlsx_path, meta, png_path):
         "flap": float(df["FLAP_LEVER_C"].iloc[r_td]) if "FLAP_LEVER_C" in df else None,
         "gw_lb": float(df["GW"].iloc[r_td]) if "GW" in df else None,
         "ias_200ft": at(t_ias, v_ias, 0),
-        "ias_50ft": at(t_ias, v_ias, t_50),
+        "ias_50ft": at_interp(t_ias, v_ias, t_50),
         "ias_touchdown": ias_td,
         "ias_minus_vref": (ias_td - vref) if (ias_td is not None and vref) else None,
         "gs_touchdown": at(t_gs, v_gs, t_wow_main if t_wow_main is not None else t_td),
