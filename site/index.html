@@ -128,7 +128,7 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v2.3";
+const SITE_VERSION = "v2.4";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 let dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -159,19 +159,19 @@ let crossT = null;       // crosshair time (s from window start)
 const PALETTE = ["#1f6fb2","#c0392b","#27ae60","#e67e22","#8e44ad","#16a085",
                  "#b25a1f","#2980b9","#d6336c","#6c3483","#7d6608","#117a65"];
 const PANEL_DEFS = [
-  {id:"height", label:"高度", h:130, yrange:() => [-8, 215]},
-  {id:"g", label:"垂直过载", h:130, hline:1.0},
   {id:"pitch", label:"俯仰 / 驾驶杆", h:130, hline:0},
-  {id:"ivvr", label:"垂直速度", h:130, hline:0},
-  {id:"speed", label:"速度", h:140},
-  {id:"wow", label:"空地逻辑", h:86, step:true,
-   yrange:() => [-0.35, 1.5], yticks:[[0,"AIR"],[1,"GROUND"]]},
   {id:"spoiler", label:"扰流板 / 油门杆·N1", h:160,
    yrange:() => [0, 50], yrange2:() => [20, 62], hline2:36},
+  {id:"speed", label:"速度", h:140},
+  {id:"ivvr", label:"垂直速度", h:130, hline:0},
+  {id:"nav", label:"导航偏差", h:120, hline:0, yrange:() => [-1, 1]},
   {id:"roll", label:"横滚 / 航向 / 操纵", h:130, hline:0},
+  {id:"height", label:"高度", h:130, yrange:() => [-8, 215]},
+  {id:"g", label:"垂直过载", h:130, hline:1.0},
+  {id:"wow", label:"空地逻辑", h:86, step:true,
+   yrange:() => [-0.35, 1.5], yticks:[[0,"AIR"],[1,"GROUND"]]},
   {id:"flap", label:"襟翼 / 风 / 迎角", h:130},
   {id:"brake", label:"刹车 / 反推", h:120},
-  {id:"nav", label:"导航偏差", h:120, hline:0},
   {id:"ap", label:"自动驾驶 / 指引状态", h:96, step:true,
    yrange:() => [-0.35, 1.5], yticks:[[0,"OFF"],[1,"ON"]]},
   {id:"misc", label:"其他数据", h:130},
@@ -211,7 +211,7 @@ const CATALOG = {
   spoil3:["spoiler","扰流板3","°",1,0], spoil4:["spoiler","扰流板4","°",1,0],
   spoil9:["spoiler","扰流板9","°",1,0], spoil10:["spoiler","扰流板10","°",1,0],
   spd_brkc:["spoiler","减速板展开","",0,0], spdbrkarm:["spoiler","减速板预位灯","",0,0],
-  roll:["roll","横滚","°",2,0], head_mag:["roll","磁航向","°",1,0,{axis:2}],
+  roll:["roll","横滚","°",2,1], head_mag:["roll","磁航向","°",1,0,{axis:2}],
   cwpl:["roll","左驾驶盘","°",1,0], cwpr:["roll","右驾驶盘","°",1,0],
   aill:["roll","左副翼","°",2,0], ailr:["roll","右副翼","°",2,0],
   rudder:["roll","方向舵","°",2,0], rudpdlfrc:["roll","脚蹬力","lb",1,0,{axis:2}],
@@ -223,7 +223,7 @@ const CATALOG = {
   brkprss1:["brake","刹车压力1","psi",0,0], brkprss2:["brake","刹车压力2","psi",0,0],
   eng1trdp:["brake","反推1","",0,0], eng2trdp:["brake","反推2","",0,0],
   athrottle:["brake","自动油门","",0,0],
-  loc_dev1_c:["nav","航向道偏差","dot",2,0], glide_dev1_c:["nav","下滑道偏差","dot",2,0],
+  loc_dev1_c:["nav","航向道偏差","dot",2,1], glide_dev1_c:["nav","下滑道偏差","dot",2,1],
   dme1dist:["misc","DME1距离","nm",1,0], dme2dist:["misc","DME2距离","nm",1,0],
   ap_engaged:["ap","自动驾驶接通","",0,0], cmd_a_r:["ap","CMD A","",0,0],
   cmd_b_r:["ap","CMD B","",0,0], cws_a_r:["ap","CWS A","",0,0], cws_b_r:["ap","CWS B","",0,0],
@@ -250,14 +250,20 @@ function buildPanelDefs(){
   }
   PANELS = PANELS.filter(p => p.series.length);
   try {
-    const order = JSON.parse(localStorage.getItem("qarPanelOrder") || "[]");
+    const order = JSON.parse(localStorage.getItem("qarPanelOrder2") || "[]");
     if (order.length) PANELS.sort((a, b) => {
       const ia = order.indexOf(a.id), ib = order.indexOf(b.id);
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
     });
   } catch(_){}
 }
-const visible = {};   // "panelId" or "panelId:key" -> bool override
+const visible = (() => {   // "panelId" or "panelId:key" -> bool override, persisted
+  try { return JSON.parse(localStorage.getItem("qarVisible") || "{}"); }
+  catch(_){ return {}; }
+})();
+function saveVisible(){
+  try { localStorage.setItem("qarVisible", JSON.stringify(visible)); } catch(_){}
+}
 function isVis(k, def){
   if (visible[k] !== undefined) return visible[k];
   return def === undefined ? true : def;
@@ -379,7 +385,7 @@ function buildToggles(){
     chip.onclick = () => { visible[p.id] = !isVis(p.id, panelDefaultOn(p));
       if (visible[p.id] && !p.series.some(sr => seriesVis(p, sr)))
         for (const sr of p.series) visible[p.id + ":" + sr.key] = true;
-      chip.classList.toggle("on", visible[p.id]);
+      chip.classList.toggle("on", visible[p.id]); saveVisible();
       if (switchesOpen) buildToggles();
       buildPanels(); drawAll(); updateReadout(); };
     tg.appendChild(chip);
@@ -405,6 +411,7 @@ function buildToggles(){
       c2.innerHTML = `<span class="dot" style="background:${sr.color}"></span>${sr.name}`;
       c2.onclick = () => {
         visible[k] = !seriesVis(p, sr);
+        saveVisible();
         c2.classList.toggle("on", visible[k]);
         if (visible[k] && !isVis(p.id, panelDefaultOn(p))){
           visible[p.id] = true; buildToggles();
@@ -739,7 +746,7 @@ function attachDrag(div, p){
       const rest = PANELS.map(x => x.id).filter(id => !order.includes(id));
       const full = order.concat(rest);
       PANELS.sort((a, b) => full.indexOf(a.id) - full.indexOf(b.id));
-      try { localStorage.setItem("qarPanelOrder", JSON.stringify(full)); } catch(_){}
+      try { localStorage.setItem("qarPanelOrder2", JSON.stringify(full)); } catch(_){}
       buildPanels(); drawAll();
     };
     handle.addEventListener("pointermove", move);
