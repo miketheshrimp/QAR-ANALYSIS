@@ -128,7 +128,7 @@
 
 <script>
 "use strict";
-const SITE_VERSION = "v2.2";
+const SITE_VERSION = "v2.3";
 const $ = id => document.getElementById(id);
 const DPR = Math.min(window.devicePixelRatio || 1, 2.5);
 let dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -224,7 +224,7 @@ const CATALOG = {
   eng1trdp:["brake","反推1","",0,0], eng2trdp:["brake","反推2","",0,0],
   athrottle:["brake","自动油门","",0,0],
   loc_dev1_c:["nav","航向道偏差","dot",2,0], glide_dev1_c:["nav","下滑道偏差","dot",2,0],
-  dme1dist:["nav","DME1距离","nm",1,0,{axis:2}], dme2dist:["nav","DME2距离","nm",1,0,{axis:2}],
+  dme1dist:["misc","DME1距离","nm",1,0], dme2dist:["misc","DME2距离","nm",1,0],
   ap_engaged:["ap","自动驾驶接通","",0,0], cmd_a_r:["ap","CMD A","",0,0],
   cmd_b_r:["ap","CMD B","",0,0], cws_a_r:["ap","CWS A","",0,0], cws_b_r:["ap","CWS B","",0,0],
   fd_1:["ap","FD1","",0,0], fd_2:["ap","FD2","",0,0],
@@ -512,9 +512,9 @@ function drawPanel(cv, p){
     ctx.setLineDash([6, 4]); ctx.strokeStyle = "#c0392b"; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.moveTo(PADL, Y(-1000)); ctx.lineTo(PADL + iw, Y(-1000)); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = "#c0392b"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    ctx.fillStyle = "#c0392b"; ctx.textAlign = "right"; ctx.textBaseline = "bottom";
     ctx.font = "bold 10.5px -apple-system, sans-serif";
-    ctx.fillText("1000 ft/min", PADL + 4, Y(-1000) - 2);
+    ctx.fillText("1000 ft/min", PADL + iw - 4, Y(-1000) - 2);
     ctx.font = "10px -apple-system, sans-serif";
   }
   if (p.id === "speed" && cur.vref){
