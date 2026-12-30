@@ -43,19 +43,26 @@ log "running qar_daily.py..."
 "$PRLEXEC" cmd /c "cd /d C:\Users\Administrator\qar-analysis && python qar_daily.py" 2>&1 | tail -30
 log "qar_daily.py finished rc=$?"
 
-# copy outputs to shared folder for pickup
+# copy outputs to shared folder for pickup (external volume archive)
 "$PRLEXEC" cmd /c "robocopy C:\Users\Administrator\qar-analysis\output X:\Applications\Muse\qar-daily\output /E /XF *.xlsx /NFL /NDL /NJH /NJS & echo copied" 2>/dev/null | tail -2
+# second copy to internal disk: LaunchAgent cannot read the external volume
+# (macOS TCC silently returns empty glob, 2026-12-30 site wipe; Gemini-reviewed)
+"$PRLEXEC" cmd /c "robocopy C:\Users\Administrator\qar-analysis\output Y:\qar-daily-output /E /XF *.xlsx /NFL /NDL /NJH /NJS & echo copied-internal" 2>/dev/null | tail -2
 
 # upload flight JSONs + index to qar.228311.xyz (restricted rrsync key,
-# write-only into the site data dir; failure here must not fail the run)
+# write-only into the site data dir; failure here must not fail the run,
+# and a failed/empty build must NEVER reach rsync --delete)
 log "uploading to qar site..."
-/usr/bin/python3 "$HOME/scripts/qar-build-index.py" \
-  "/Volumes/WD_Ext/Applications/Muse/qar-daily/output" /tmp/qar-upload 2>&1 | tail -2
-if rsync -az --delete -e "ssh -i $HOME/.ssh/id_ed25519_qarup -o BatchMode=yes -o ConnectTimeout=20" \
-     /tmp/qar-upload/ root@107.175.234.43:; then
-  log "qar site upload ok"
+if /usr/bin/python3 "$HOME/scripts/qar-build-index.py" \
+     "$HOME/qar-daily-output" /tmp/qar-upload; then
+  if rsync -az --delete -e "ssh -i $HOME/.ssh/id_ed25519_qarup -o BatchMode=yes -o ConnectTimeout=20" \
+       /tmp/qar-upload/ root@107.175.234.43:; then
+    log "qar site upload ok"
+  else
+    log "qar site upload FAILED (non-fatal)"
+  fi
 else
-  log "qar site upload FAILED (non-fatal)"
+  log "qar site build FAILED, upload skipped (site left untouched)"
 fi
 
 if [ "$STARTED_BY_US" = "1" ]; then
