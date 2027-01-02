@@ -16,9 +16,9 @@
 	<key>StartCalendarInterval</key>
 	<dict>
 		<key>Hour</key>
-		<integer>11</integer>
+		<integer>4</integer>
 		<key>Minute</key>
-		<integer>55</integer>
+		<integer>15</integer>
 	</dict>
 </dict>
 </plist>
